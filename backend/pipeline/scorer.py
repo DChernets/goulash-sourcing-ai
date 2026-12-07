@@ -2,7 +2,13 @@
 
 from __future__ import annotations
 
-from backend.schemas import DaDataProfile, ScoreBreakdown, ScoreComponent, SupplierType
+from backend.schemas import (
+    DaDataProfile,
+    ScoreBreakdown,
+    ScoreComponent,
+    SupplierType,
+    VerifiedTelegramContact,
+)
 
 TYPE_POINTS: dict[SupplierType, tuple[int, str]] = {
     "manufacturer": (20, "Производитель"),
@@ -79,6 +85,7 @@ def score_supplier(
     product_assortment_summary: str = "",
     rating: float | None = None,
     reviews_count: int | None = None,
+    telegram_contacts: list[VerifiedTelegramContact] | None = None,
 ) -> ScoreBreakdown:
     """Compute transparent 0-100 deterministic score and risk flags for a supplier."""
     components: list[ScoreComponent] = []
@@ -97,14 +104,35 @@ def score_supplier(
 
     components.append(_score_region(target_city, city_or_regions, delivery_terms, dadata))
 
-    contact_pts = (10 if phones else 0) + (5 if emails else 0) + (5 if messengers else 0)
+    has_wa = any("wa.me/" in m.lower() or "whatsapp" in m.lower() for m in messengers)
+    tg_list = telegram_contacts or []
+    if not messengers:
+        messenger_pts = 0
+        messenger_label = None
+    elif has_wa or not tg_list or any(tc.can_dm for tc in tg_list):
+        messenger_pts = 5
+        if has_wa and any(tc.can_dm for tc in tg_list):
+            messenger_label = "TG/WA"
+        elif has_wa:
+            messenger_label = "WhatsApp"
+        elif any(tc.kind == "person" for tc in tg_list):
+            messenger_label = "личный TG"
+        elif any(tc.kind == "bot" for tc in tg_list):
+            messenger_label = "TG-бот"
+        else:
+            messenger_label = "TG/WA"
+    else:
+        messenger_pts = 1
+        messenger_label = "TG-канал (только чтение)"
+
+    contact_pts = (10 if phones else 0) + (5 if emails else 0) + messenger_pts
     contact_parts: list[str] = []
     if phones:
         contact_parts.append("телефон")
     if emails:
         contact_parts.append("email")
-    if messengers:
-        contact_parts.append("TG/WA")
+    if messenger_label:
+        contact_parts.append(messenger_label)
     components.append(
         ScoreComponent(
             key="contacts",

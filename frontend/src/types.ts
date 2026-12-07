@@ -9,6 +9,15 @@ export type SupplierType =
 export type SupplierStatus = "new" | "rfq_sent" | "shortlist" | "rejected";
 export type SourceType = "web" | "maps" | "b2b" | "sensor" | "twogis";
 export type SearchStatus = "pending" | "running" | "completed" | "failed";
+export type TelegramEntityKind = "person" | "bot" | "channel" | "group" | "unknown";
+
+export interface VerifiedTelegramContact {
+  url: string;
+  handle: string;
+  kind: TelegramEntityKind;
+  title: string | null;
+  can_dm: boolean;
+}
 
 export interface HealthResponse {
   status: string;
@@ -78,6 +87,7 @@ export interface SupplierCard {
   phones: string[];
   emails: string[];
   messengers: string[];
+  telegram_contacts?: VerifiedTelegramContact[];
   min_order: string | null;
   price_info: string | null;
   delivery_terms: string | null;

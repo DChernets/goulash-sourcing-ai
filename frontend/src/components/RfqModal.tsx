@@ -1,4 +1,5 @@
 import {
+  AlertCircle,
   Check,
   Copy,
   ExternalLink,
@@ -15,8 +16,11 @@ import type { RfqResponse, SupplierCard, SupplierStatus } from "../types";
 import {
   buildMailtoUrl,
   buildWhatsAppSendUrl,
+  getTelegramContactInfo,
+  hasDirectMessengerContact,
+  isWhatsAppUrl,
   messengerLabel,
-  parseTelegramLink,
+  pickPreferredMessenger,
   telHref,
 } from "../utils";
 
@@ -132,11 +136,12 @@ export function RfqModal({
     setVolumeFreq(saved.volumeAndFrequency);
     setDeliveryAddr(saved.deliveryAddress || searchCity);
     setCustomReqInput(defaultRequirements.join(", "));
-    setSelectedMessenger(supplier.messengers[0] || "");
+    setSelectedMessenger(pickPreferredMessenger(supplier));
     setSelectedEmail(supplier.emails[0] || "");
 
-    const initialChannel =
-      supplier.messengers.length > 0 || supplier.emails.length === 0 ? "telegram" : "email";
+    const hasDirectDm = hasDirectMessengerContact(supplier);
+    const initialChannel: "telegram" | "email" =
+      hasDirectDm || supplier.emails.length === 0 ? "telegram" : "email";
     setChannel(initialChannel);
     setRfq(null);
     setSubject("");
@@ -163,15 +168,16 @@ export function RfqModal({
     void runGenerate(supplier, nextChannel, customReqInput);
   };
 
-  const tgLinks = supplier.messengers.filter((m) => m.toLowerCase().includes("t.me/"));
-  const waLinks = supplier.messengers.filter(
-    (m) => m.toLowerCase().includes("wa.me/") || m.toLowerCase().includes("whatsapp"),
-  );
-  const activeMessengerUrl = selectedMessenger || supplier.messengers[0] || "";
+  const activeMessengerUrl = selectedMessenger || pickPreferredMessenger(supplier);
   const activeEmailAddr = selectedEmail || supplier.emails[0] || "";
 
-  const parsedTg = activeMessengerUrl ? parseTelegramLink(activeMessengerUrl) : null;
-  const waSendUrl = activeMessengerUrl ? buildWhatsAppSendUrl(activeMessengerUrl, message) : null;
+  const parsedTg = activeMessengerUrl
+    ? getTelegramContactInfo(activeMessengerUrl, supplier.telegram_contacts)
+    : null;
+  const waSendUrl =
+    activeMessengerUrl && isWhatsAppUrl(activeMessengerUrl)
+      ? buildWhatsAppSendUrl(activeMessengerUrl, message)
+      : null;
   const mailtoHref = activeEmailAddr ? buildMailtoUrl(activeEmailAddr, subject, message) : null;
 
   return (
@@ -183,13 +189,11 @@ export function RfqModal({
         className="flex max-h-[92vh] w-full max-w-2xl flex-col rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] text-[var(--text)] shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start justify-between gap-3 border-b border-[var(--card-border)] px-5 py-4">
+        <div className="flex items-start justify-between gap-3 border-b border-[var(--card-border)] px-5 py-3.5">
           <div>
-            <h2 className="text-base font-bold text-[var(--text)]">
-              Запрос коммерческого предложения (RFQ)
-            </h2>
+            <h2 className="text-base font-bold text-[var(--text)]">Запрос КП (RFQ)</h2>
             <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-              {supplier.company_name} ({supplier.domain}) - уточняем только недостающие условия
+              {supplier.company_name} · {supplier.domain}
             </p>
           </div>
           <button
@@ -203,9 +207,9 @@ export function RfqModal({
         </div>
 
         <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4 text-xs">
-          {/* Channel switch & Regenerate */}
+          {/* Channel switch & missing summary */}
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="inline-flex rounded-lg border border-[var(--card-border)] bg-[var(--surface)] p-1">
+            <div className="inline-flex rounded-lg bg-[var(--surface)] p-1">
               <button
                 type="button"
                 onClick={() => handleChannelChange("telegram")}
@@ -216,7 +220,7 @@ export function RfqModal({
                 }`}
               >
                 <MessageSquare className="h-3.5 w-3.5" />
-                <span>Telegram / WhatsApp ({tgLinks.length + waLinks.length})</span>
+                <span>Мессенджеры ({supplier.messengers.length})</span>
               </button>
               <button
                 type="button"
@@ -236,38 +240,30 @@ export function RfqModal({
               type="button"
               disabled={loading}
               onClick={() => void runGenerate(supplier, channel, customReqInput)}
-              className="rounded-lg border border-[var(--card-border)] bg-[var(--surface)] px-3 py-1.5 font-semibold text-[var(--text)] hover:bg-[var(--surface-hover)] disabled:opacity-50"
+              className="rounded-lg px-2.5 py-1.5 font-medium text-[var(--text-muted)] hover:bg-[var(--veil)] hover:text-[var(--text)] disabled:opacity-50"
             >
               Перегенерировать
             </button>
           </div>
 
           {rfq && rfq.missing_fields.length > 0 ? (
-            <div className="rounded-xl border border-[var(--card-border)] bg-[var(--surface)] p-3">
-              <div className="font-semibold text-[var(--text)]">
-                Что не нашли на сайте и уточняем в письме:
-              </div>
-              <ul className="mt-1.5 list-inside list-disc space-y-0.5 text-[var(--text-muted)]">
-                {rfq.missing_fields.map((f) => (
-                  <li key={f}>{f}</li>
-                ))}
-              </ul>
+            <div className="text-xs text-[var(--text-muted)]">
+              <span className="font-semibold text-[var(--text)]">Уточняем:</span>{" "}
+              {rfq.missing_fields.join(" · ")}
             </div>
           ) : null}
 
-          {/* Structured RFQ parameters instead of placeholder text */}
-          <div className="rounded-xl border border-[var(--card-border)] bg-[var(--surface)] p-3.5">
-            <div className="mb-2.5 flex items-center justify-between gap-2">
-              <span className="font-semibold text-[var(--text)]">
-                Параметры вашей закупки (подставляются в текст без [заглушек])
-              </span>
+          {/* Clean grouped parameters without nested card boxes */}
+          <div className="space-y-2.5 border-t border-[var(--card-border)] pt-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-semibold text-[var(--text)]">Параметры вашей закупки</span>
               <button
                 type="button"
                 disabled={loading}
                 onClick={() => void runGenerate(supplier, channel, customReqInput)}
-                className="rounded-lg bg-[var(--primary)] px-3 py-1 font-semibold text-white transition hover:bg-[var(--primary-hover)] disabled:opacity-50"
+                className="rounded-md bg-[var(--primary-soft)] px-2.5 py-1 font-semibold text-[var(--c-link)] transition hover:brightness-95 disabled:opacity-50"
               >
-                Применить
+                Обновить текст
               </button>
             </div>
 
@@ -285,7 +281,7 @@ export function RfqModal({
                   value={companyName}
                   onChange={(e) => setCompanyName(e.target.value)}
                   placeholder="Напр.: Сеть доставки Сушкоф и Пицца"
-                  className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--card-bg)] px-2.5 py-1.5 text-xs text-[var(--text)] placeholder:text-[var(--text-dim)] focus:border-[var(--primary)] focus:outline-none"
+                  className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 py-1.5 text-xs text-[var(--text)] placeholder:text-[var(--text-dim)] focus:border-[var(--primary)] focus:bg-[var(--card-bg)] focus:outline-none"
                 />
               </div>
 
@@ -301,8 +297,8 @@ export function RfqModal({
                   type="text"
                   value={volumeFreq}
                   onChange={(e) => setVolumeFreq(e.target.value)}
-                  placeholder="Напр.: 150 кг/мес, поставка 2 раза в неделю"
-                  className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--card-bg)] px-2.5 py-1.5 text-xs text-[var(--text)] placeholder:text-[var(--text-dim)] focus:border-[var(--primary)] focus:outline-none"
+                  placeholder="Напр.: 150 кг/мес, 2 раза в неделю"
+                  className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 py-1.5 text-xs text-[var(--text)] placeholder:text-[var(--text-dim)] focus:border-[var(--primary)] focus:bg-[var(--card-bg)] focus:outline-none"
                 />
               </div>
 
@@ -319,7 +315,7 @@ export function RfqModal({
                   value={deliveryAddr}
                   onChange={(e) => setDeliveryAddr(e.target.value)}
                   placeholder={searchCity}
-                  className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--card-bg)] px-2.5 py-1.5 text-xs text-[var(--text)] placeholder:text-[var(--text-dim)] focus:border-[var(--primary)] focus:outline-none"
+                  className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 py-1.5 text-xs text-[var(--text)] placeholder:text-[var(--text-dim)] focus:border-[var(--primary)] focus:bg-[var(--card-bg)] focus:outline-none"
                 />
               </div>
 
@@ -336,28 +332,28 @@ export function RfqModal({
                   value={customReqInput}
                   onChange={(e) => setCustomReqInput(e.target.value)}
                   placeholder="Напр.: отсрочка 14 дней, тестовая партия 20 кг"
-                  className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--card-bg)] px-2.5 py-1.5 text-xs text-[var(--text)] placeholder:text-[var(--text-dim)] focus:border-[var(--primary)] focus:outline-none"
+                  className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 py-1.5 text-xs text-[var(--text)] placeholder:text-[var(--text-dim)] focus:border-[var(--primary)] focus:bg-[var(--card-bg)] focus:outline-none"
                 />
               </div>
             </div>
           </div>
 
           {loading ? (
-            <div className="flex items-center justify-center gap-2 py-10 text-[var(--text-muted)]">
+            <div className="flex items-center justify-center gap-2 py-8 text-[var(--text-muted)]">
               <Loader2 className="h-4 w-4 animate-spin text-[var(--primary)]" />
-              <span>Составляем готовый запрос КП (Gemini 3.8 Flash)...</span>
+              <span>Готовим запрос КП...</span>
             </div>
           ) : error ? (
             <div className="rounded-lg border border-[var(--badge-red-border)] bg-[var(--badge-red-bg)] p-3 text-[var(--c-red)]">
               {error}
             </div>
           ) : (
-            <div className="space-y-3">
+            <div className="space-y-2.5 border-t border-[var(--card-border)] pt-3">
               {channel === "email" ? (
                 <div>
                   <label
                     htmlFor="rfq-subject"
-                    className="mb-1 block font-semibold text-[var(--text-muted)]"
+                    className="mb-1 block text-[11px] font-medium text-[var(--text-muted)]"
                   >
                     Тема письма
                   </label>
@@ -366,7 +362,7 @@ export function RfqModal({
                     type="text"
                     value={subject}
                     onChange={(e) => setSubject(e.target.value)}
-                    className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-3 py-2 text-xs text-[var(--text)] focus:border-[var(--primary)] focus:outline-none"
+                    className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-3 py-1.5 text-xs text-[var(--text)] focus:border-[var(--primary)] focus:bg-[var(--card-bg)] focus:outline-none"
                   />
                 </div>
               ) : null}
@@ -374,54 +370,108 @@ export function RfqModal({
               <div>
                 <label
                   htmlFor="rfq-message"
-                  className="mb-1 block font-semibold text-[var(--text-muted)]"
+                  className="mb-1 block text-[11px] font-medium text-[var(--text-muted)]"
                 >
-                  Текст сообщения (можно отредактировать перед отправкой)
+                  Текст сообщения
                 </label>
                 <textarea
                   id="rfq-message"
-                  rows={7}
+                  rows={6}
                   value={message}
                   onChange={(e) => setMessage(e.target.value)}
-                  className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] p-3 text-xs leading-relaxed text-[var(--text)] focus:border-[var(--primary)] focus:outline-none"
+                  className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] p-3 text-xs leading-relaxed text-[var(--text)] focus:border-[var(--primary)] focus:bg-[var(--card-bg)] focus:outline-none"
                 />
               </div>
             </div>
           )}
 
-          {/* Verified real contact selector */}
-          <div className="rounded-xl border border-[var(--card-border)] bg-[var(--surface)] p-3">
-            <div className="mb-1.5 font-semibold text-[var(--text)]">
-              Проверенные контакты поставщика:
-            </div>
+          {/* Recipient & Entity Verification Status */}
+          <div className="space-y-2 border-t border-[var(--card-border)] pt-3">
+            <div className="font-semibold text-[var(--text)]">Кому отправляем:</div>
+
             {channel === "telegram" ? (
               supplier.messengers.length > 0 ? (
-                <div className="space-y-1.5">
+                <div className="space-y-2">
                   <div className="flex flex-wrap gap-1.5">
-                    {supplier.messengers.map((m) => (
-                      <button
-                        key={m}
-                        type="button"
-                        onClick={() => setSelectedMessenger(m)}
-                        className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
-                          activeMessengerUrl === m
-                            ? "border-[var(--primary)] bg-[var(--primary-soft)] text-[var(--c-link)]"
-                            : "border-[var(--card-border)] bg-[var(--card-bg)] text-[var(--text-muted)] hover:text-[var(--text)]"
-                        }`}
-                      >
-                        {messengerLabel(m)}
-                      </button>
-                    ))}
+                    {supplier.messengers.map((m) => {
+                      const info = getTelegramContactInfo(m, supplier.telegram_contacts);
+                      const isChannelOrGroup = info && !info.canDm;
+                      return (
+                        <button
+                          key={m}
+                          type="button"
+                          onClick={() => setSelectedMessenger(m)}
+                          title={info?.title || undefined}
+                          className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
+                            activeMessengerUrl === m
+                              ? "border-[var(--primary)] bg-[var(--primary-soft)] text-[var(--c-link)]"
+                              : "border-[var(--card-border)] bg-[var(--surface)] text-[var(--text-muted)] hover:text-[var(--text)]"
+                          }`}
+                        >
+                          <span
+                            className={`h-1.5 w-1.5 rounded-full ${
+                              isChannelOrGroup ? "bg-[var(--c-amber)]" : "bg-[var(--c-green)]"
+                            }`}
+                          />
+                          <span>{messengerLabel(m, supplier.telegram_contacts)}</span>
+                        </button>
+                      );
+                    })}
                   </div>
-                  {parsedTg?.isBot ? (
-                    <p className="text-[11px] text-[var(--c-amber)]">
-                      Это Telegram-бот поставщика: при нажатии "Открыть в Telegram" текст скопируется в буфер, вставьте его в чат.
+
+                  {parsedTg && !parsedTg.canDm ? (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--badge-amber-border)] bg-[var(--badge-amber-bg)] p-2.5 text-[var(--c-amber)]">
+                      <div className="flex items-start gap-2">
+                        <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                        <span>
+                          @{parsedTg.handle}
+                          {parsedTg.title ? ` (${parsedTg.title})` : ""} - это{" "}
+                          {parsedTg.kind === "group" ? "группа/чат" : "публичный канал"}, написать
+                          лично в него нельзя.
+                        </span>
+                      </div>
+                      {activeEmailAddr ? (
+                        <button
+                          type="button"
+                          onClick={() => handleChannelChange("email")}
+                          className="rounded-md bg-[var(--primary)] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[var(--primary-hover)]"
+                        >
+                          Отправить на {activeEmailAddr}
+                        </button>
+                      ) : supplier.phones[0] ? (
+                        <a
+                          href={telHref(supplier.phones[0])}
+                          className="inline-flex items-center gap-1 font-semibold underline"
+                        >
+                          <Phone className="h-3 w-3" />
+                          <span>Позвонить {supplier.phones[0]}</span>
+                        </a>
+                      ) : null}
+                    </div>
+                  ) : parsedTg?.kind === "bot" ? (
+                    <p className="text-[11px] text-[var(--text-muted)]">
+                      Это Telegram-бот: при открытии текст скопируется в буфер - вставьте его в чат
+                      с ботом.
+                    </p>
+                  ) : parsedTg?.kind === "person" ? (
+                    <p className="text-[11px] text-[var(--c-green)]">
+                      Личный аккаунт{parsedTg.title ? ` (${parsedTg.title})` : ""} - можно написать
+                      напрямую с готовым текстом.
                     </p>
                   ) : null}
                 </div>
               ) : (
                 <div className="flex flex-wrap items-center gap-3 text-[var(--text-muted)]">
-                  <span>Telegram / WhatsApp на сайте не найден.</span>
+                  <span>Личный Telegram/WhatsApp на сайте не найден.</span>
+                  {activeEmailAddr ? (
+                    <button
+                      type="button"
+                      onClick={() => handleChannelChange("email")}
+                      className="font-semibold text-[var(--c-link)] hover:underline"
+                    >
+                      Переключиться на Email ({activeEmailAddr})
+                    </button>
+                  ) : null}
                   {supplier.phones[0] ? (
                     <a
                       href={telHref(supplier.phones[0])}
@@ -430,15 +480,6 @@ export function RfqModal({
                       <Phone className="h-3 w-3" />
                       <span>{supplier.phones[0]}</span>
                     </a>
-                  ) : null}
-                  {supplier.emails[0] ? (
-                    <button
-                      type="button"
-                      onClick={() => handleChannelChange("email")}
-                      className="font-semibold text-[var(--c-link)] hover:underline"
-                    >
-                      Переключиться на Email ({supplier.emails[0]})
-                    </button>
                   ) : null}
                 </div>
               )
@@ -452,7 +493,7 @@ export function RfqModal({
                     className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
                       activeEmailAddr === em
                         ? "border-[var(--primary)] bg-[var(--primary-soft)] text-[var(--c-link)]"
-                        : "border-[var(--card-border)] bg-[var(--card-bg)] text-[var(--text-muted)] hover:text-[var(--text)]"
+                        : "border-[var(--card-border)] bg-[var(--surface)] text-[var(--text-muted)] hover:text-[var(--text)]"
                     }`}
                   >
                     {em}
@@ -460,14 +501,15 @@ export function RfqModal({
                 ))}
               </div>
             ) : (
-              <div className="text-[var(--text-muted)]">
-                Email не найден на сайте.{" "}
+              <div className="flex flex-wrap items-center gap-3 text-[var(--text-muted)]">
+                <span>Email на сайте не найден.</span>
                 {supplier.phones[0] ? (
                   <a
                     href={telHref(supplier.phones[0])}
-                    className="font-semibold text-[var(--c-link)] hover:underline"
+                    className="inline-flex items-center gap-1 font-semibold text-[var(--c-link)] hover:underline"
                   >
-                    Позвонить: {supplier.phones[0]}
+                    <Phone className="h-3 w-3" />
+                    <span>Позвонить: {supplier.phones[0]}</span>
                   </a>
                 ) : (
                   <a
@@ -476,7 +518,7 @@ export function RfqModal({
                     rel="noreferrer"
                     className="font-semibold text-[var(--c-link)] hover:underline"
                   >
-                    Открыть источник ({supplier.domain})
+                    Открыть сайт ({supplier.domain})
                   </a>
                 )}
               </div>
@@ -484,9 +526,44 @@ export function RfqModal({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--card-border)] px-5 py-3.5 text-xs">
-          <div className="flex flex-wrap items-center gap-2">
-            {channel === "telegram" && parsedTg ? (
+        {/* Clean 1-row footer */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--card-border)] px-5 py-3 text-xs">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={!message || loading}
+              onClick={() => void copyPayload()}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--card-border)] bg-[var(--surface)] px-3 py-1.5 font-medium text-[var(--text)] hover:bg-[var(--surface-hover)] disabled:opacity-50"
+            >
+              {copied ? (
+                <>
+                  <Check className="h-3.5 w-3.5 text-[var(--c-green)]" />
+                  <span>Скопировано</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="h-3.5 w-3.5" />
+                  <span>Скопировать</span>
+                </>
+              )}
+            </button>
+
+            <button
+              type="button"
+              disabled={loading}
+              onClick={async () => {
+                await onMarkRfqSent(supplier.id, "rfq_sent");
+                onClose();
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 font-medium text-[var(--text-muted)] hover:bg-[var(--veil)] hover:text-[var(--text)] disabled:opacity-50"
+            >
+              <Send className="h-3.5 w-3.5" />
+              <span>Отметить "Запросили КП"</span>
+            </button>
+          </div>
+
+          <div className="flex items-center gap-2">
+            {channel === "telegram" && parsedTg && parsedTg.canDm ? (
               <a
                 href={parsedTg.prefilledUrl(message)}
                 target="_blank"
@@ -495,7 +572,11 @@ export function RfqModal({
                 className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--primary)] px-3.5 py-2 font-semibold text-white transition hover:bg-[var(--primary-hover)]"
               >
                 <MessageSquare className="h-3.5 w-3.5" />
-                <span>Открыть в Telegram (@{parsedTg.handle})</span>
+                <span>
+                  {parsedTg.kind === "bot"
+                    ? `Открыть бота (@${parsedTg.handle})`
+                    : `Написать в Telegram (@${parsedTg.handle})`}
+                </span>
                 <ExternalLink className="h-3 w-3" />
               </a>
             ) : null}
@@ -509,7 +590,7 @@ export function RfqModal({
                 className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--primary)] px-3.5 py-2 font-semibold text-white transition hover:bg-[var(--primary-hover)]"
               >
                 <MessageSquare className="h-3.5 w-3.5" />
-                <span>Открыть в WhatsApp</span>
+                <span>Написать в WhatsApp</span>
                 <ExternalLink className="h-3 w-3" />
               </a>
             ) : null}
@@ -521,43 +602,11 @@ export function RfqModal({
                 className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--primary)] px-3.5 py-2 font-semibold text-white transition hover:bg-[var(--primary-hover)]"
               >
                 <Mail className="h-3.5 w-3.5" />
-                <span>Открыть в почте ({activeEmailAddr})</span>
+                <span>Отправить на Email</span>
                 <ExternalLink className="h-3 w-3" />
               </a>
             ) : null}
-
-            <button
-              type="button"
-              disabled={!message || loading}
-              onClick={() => void copyPayload()}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--card-border)] bg-[var(--surface)] px-3 py-2 font-semibold text-[var(--text)] hover:bg-[var(--surface-hover)] disabled:opacity-50"
-            >
-              {copied ? (
-                <>
-                  <Check className="h-3.5 w-3.5 text-[var(--c-green)]" />
-                  <span>Скопировано</span>
-                </>
-              ) : (
-                <>
-                  <Copy className="h-3.5 w-3.5" />
-                  <span>Скопировать текст</span>
-                </>
-              )}
-            </button>
           </div>
-
-          <button
-            type="button"
-            disabled={loading}
-            onClick={async () => {
-              await onMarkRfqSent(supplier.id, "rfq_sent");
-              onClose();
-            }}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--badge-sky-border)] bg-[var(--badge-sky-bg)] px-3.5 py-2 font-semibold text-[var(--c-sky)] hover:brightness-95 disabled:opacity-50"
-          >
-            <Send className="h-3.5 w-3.5" />
-            <span>Отметить "Запросили КП"</span>
-          </button>
         </div>
       </div>
     </div>

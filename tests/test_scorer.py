@@ -126,3 +126,55 @@ def test_rating_bonus_adds_points_within_legal_cap() -> None:
     )
     assert with_rating.total == without_rating.total + 4
     assert any("рейтинг 4.7" in c.reason for c in with_rating.components)
+
+
+def test_telegram_entity_kind_scoring() -> None:
+    from backend.schemas import VerifiedTelegramContact
+
+    channel_bd = score_supplier(
+        "distributor",
+        "Воронеж",
+        ["Воронеж"],
+        [],
+        [],
+        ["https://t.me/gfcrussia"],
+        None,
+        None,
+        None,
+        [],
+        None,
+        telegram_contacts=[
+            VerifiedTelegramContact(
+                url="https://t.me/gfcrussia",
+                handle="gfcrussia",
+                kind="channel",
+                title="GFC",
+                can_dm=False,
+            )
+        ],
+    )
+    person_bd = score_supplier(
+        "distributor",
+        "Воронеж",
+        ["Воронеж"],
+        [],
+        [],
+        ["https://t.me/Gross_Food_manager"],
+        None,
+        None,
+        None,
+        [],
+        None,
+        telegram_contacts=[
+            VerifiedTelegramContact(
+                url="https://t.me/Gross_Food_manager",
+                handle="Gross_Food_manager",
+                kind="person",
+                title="Виктор",
+                can_dm=True,
+            )
+        ],
+    )
+    assert any("TG-канал (только чтение)" in c.reason for c in channel_bd.components)
+    assert any("личный TG" in c.reason for c in person_bd.components)
+    assert person_bd.total == channel_bd.total + 4

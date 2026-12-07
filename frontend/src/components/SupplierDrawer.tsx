@@ -237,7 +237,7 @@ export function SupplierDrawer({
                     rel="noreferrer"
                     className="inline-flex items-center gap-1 truncate font-semibold text-[var(--c-link)] hover:underline"
                   >
-                    <span className="truncate">{messengerLabel(m)}</span>
+                    <span className="truncate">{messengerLabel(m, supplier.telegram_contacts)}</span>
                     <ExternalLink className="h-3 w-3 shrink-0" />
                   </a>
                   <button

@@ -6,6 +6,8 @@ import asyncio
 import time
 import uuid
 from collections import defaultdict
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import Any
 
@@ -23,12 +25,19 @@ from backend.enrichment.dadata import DaDataEnricher
 from backend.pipeline.crawler import build_http_client, crawl_supplier_site
 from backend.pipeline.extractor import extract_supplier_structured
 from backend.pipeline.scorer import score_supplier
+from backend.pipeline.telegram_verify import extract_tme_handle, verify_telegram_handles
 from backend.pipeline.validators import (
     deduplicate_cards,
     normalize_phones,
     validate_and_clean_extraction,
 )
-from backend.schemas import EvidenceQuote, ProgressEvent, SupplierCard, SupplierType
+from backend.schemas import (
+    EvidenceQuote,
+    ProgressEvent,
+    SupplierCard,
+    SupplierType,
+    VerifiedTelegramContact,
+)
 from backend.storage.db import Database
 
 
@@ -206,6 +215,72 @@ class SearchOrchestrator:
                         existing.source_label = f"{existing.source_label} + Карты"
 
         return merged
+
+    @asynccontextmanager
+    async def _tme_http_client(
+        self, default_client: httpx.AsyncClient
+    ) -> AsyncIterator[httpx.AsyncClient]:
+        """Use configured outbound proxy for t.me when direct egress is blocked."""
+        proxy = self.settings.gemini_proxy_url.strip() or None
+        if not proxy:
+            yield default_client
+            return
+        async with httpx.AsyncClient(
+            headers=default_client.headers,
+            timeout=8.0,
+            proxy=proxy,
+        ) as proxied:
+            yield proxied
+
+    async def _verify_and_rescore_cards(
+        self,
+        http_client: httpx.AsyncClient,
+        cards: list[SupplierCard],
+        city: str,
+        requirements: list[str],
+    ) -> None:
+        """Verify Telegram handle entity types and recompute contact scores."""
+        tg_cache: dict[str, VerifiedTelegramContact | None] = {}
+
+        async def _verify_one(card: SupplierCard, tme_client: httpx.AsyncClient) -> None:
+            if not card.messengers:
+                return
+            known_persons: set[str] = set()
+            if card.source_type == "sensor" and card.messengers:
+                first_h = extract_tme_handle(card.messengers[0])
+                if first_h:
+                    known_persons.add(first_h.lower())
+            cleaned_urls, tg_contacts = await verify_telegram_handles(
+                tme_client,
+                card.messengers,
+                known_person_handles=known_persons,
+                cache=tg_cache,
+            )
+            card.messengers = cleaned_urls
+            card.telegram_contacts = tg_contacts
+            breakdown = score_supplier(
+                supplier_type=card.supplier_type,
+                target_city=city,
+                city_or_regions=card.city_or_regions,
+                phones=card.phones,
+                emails=card.emails,
+                messengers=card.messengers,
+                delivery_terms=card.delivery_terms,
+                min_order=card.min_order,
+                price_info=card.price_info,
+                certificates_and_compliance=card.certificates_and_compliance,
+                dadata=card.dadata,
+                requirements=requirements,
+                product_assortment_summary=card.product_assortment_summary,
+                rating=card.rating,
+                reviews_count=card.reviews_count,
+                telegram_contacts=card.telegram_contacts,
+            )
+            card.score = breakdown.total
+            card.score_breakdown = breakdown
+
+        async with self._tme_http_client(http_client) as tme_client:
+            await asyncio.gather(*[_verify_one(c, tme_client) for c in cards if c.messengers])
 
     async def _process_candidate(
         self,
@@ -635,6 +710,7 @@ class SearchOrchestrator:
                             card.score_breakdown = breakdown
 
                 final_ok = deduplicate_cards(deduped_ok)
+                await self._verify_and_rescore_cards(http_client, final_ok, city, requirements)
                 final_cards = final_ok + failed_cards
                 final_cards.sort(key=lambda c: c.score, reverse=True)
                 for card in final_cards:
@@ -730,13 +806,17 @@ class SearchOrchestrator:
                 profile.short_name if profile else existing.legal_name
             )
             s_type: SupplierType = cleaned.supplier_type  # type: ignore[assignment]
+            async with self._tme_http_client(http_client) as tme_client:
+                cleaned_urls, tg_contacts = await verify_telegram_handles(
+                    tme_client, cleaned.messengers
+                )
             breakdown = score_supplier(
                 supplier_type=s_type,
                 target_city=city,
                 city_or_regions=cleaned.city_or_regions,
                 phones=cleaned.phones,
                 emails=cleaned.emails,
-                messengers=cleaned.messengers,
+                messengers=cleaned_urls,
                 delivery_terms=cleaned.delivery_terms,
                 min_order=cleaned.min_order,
                 price_info=cleaned.price_info,
@@ -746,6 +826,7 @@ class SearchOrchestrator:
                 product_assortment_summary=cleaned.product_assortment_summary,
                 rating=existing.rating,
                 reviews_count=existing.reviews_count,
+                telegram_contacts=tg_contacts,
             )
             refreshed = SupplierCard(
                 id=existing.id,
@@ -761,7 +842,8 @@ class SearchOrchestrator:
                 city_or_regions=cleaned.city_or_regions,
                 phones=cleaned.phones,
                 emails=cleaned.emails,
-                messengers=cleaned.messengers,
+                messengers=cleaned_urls,
+                telegram_contacts=tg_contacts,
                 min_order=cleaned.min_order,
                 price_info=cleaned.price_info,
                 delivery_terms=cleaned.delivery_terms,

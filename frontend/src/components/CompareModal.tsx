@@ -300,7 +300,7 @@ export function CompareModal({
                             rel="noreferrer"
                             className="inline-flex items-center gap-1 text-[var(--c-link)] hover:underline"
                           >
-                            <span>{messengerLabel(s.messengers[0])}</span>
+                            <span>{messengerLabel(s.messengers[0], s.telegram_contacts)}</span>
                             <ExternalLink className="h-2.5 w-2.5" />
                           </a>
                         </div>

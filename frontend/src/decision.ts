@@ -1,5 +1,12 @@
 import type { ScoreComponent, SupplierCard } from "./types";
-import { SUPPLIER_TYPE_LABELS, formatAgeYears } from "./utils";
+import {
+  SUPPLIER_TYPE_LABELS,
+  formatAgeYears,
+  getTelegramContactInfo,
+  hasDirectMessengerContact,
+  isWhatsAppUrl,
+  truncateText,
+} from "./utils";
 
 export type DecisionPriority = "balanced" | "reliability" | "moq_price" | "fast_start";
 
@@ -62,7 +69,7 @@ export const PRIORITY_OPTIONS: {
   {
     key: "fast_start",
     label: "Быстрый контакт",
-    shortDesc: "Упор на прямые контакты (TG/WA/тел.) и локальный регион",
+    shortDesc: "Упор на прямые контакты (личный TG/WA/тел.) и локальный регион",
     weights: {
       relevance_and_type: 15,
       region_match: 25,
@@ -129,8 +136,8 @@ export function evaluateSupplierWithPriority(
   if (prefs.onlyEgrul && (!supplier.dadata || supplier.dadata.status !== "ACTIVE")) {
     prefGaps.push("нет действующего ЕГРЮЛ");
   }
-  if (prefs.onlyDirectMessenger && supplier.messengers.length === 0) {
-    prefGaps.push("нет прямого Telegram/WhatsApp");
+  if (prefs.onlyDirectMessenger && !hasDirectMessengerContact(supplier)) {
+    prefGaps.push("нет личного Telegram или WhatsApp");
   }
   if (prefs.needDocs && supplier.certificates_and_compliance.length === 0) {
     prefGaps.push("не указаны сертификаты/Меркурий/ЭДО");
@@ -152,34 +159,41 @@ function buildReasonsForSupplier(s: SupplierCard): string[] {
   const reasons: string[] = [];
   const typeLabel = SUPPLIER_TYPE_LABELS[s.supplier_type];
   if (s.dadata?.status === "ACTIVE") {
-    const age = s.dadata.age_years !== null ? `, на рынке ${formatAgeYears(s.dadata.age_years)}` : "";
-    reasons.push(`Действующее юрлицо (ИНН ${s.dadata.inn}${age}), статус: ${typeLabel.toLowerCase()}`);
+    const age =
+      s.dadata.age_years !== null ? `, ${formatAgeYears(s.dadata.age_years)} на рынке` : "";
+    reasons.push(
+      `Действующее юрлицо (ИНН ${s.dadata.inn}${age}) · ${typeLabel.toLowerCase()}`,
+    );
   } else {
     reasons.push(`Профиль: ${typeLabel}${s.source_label ? ` (${s.source_label})` : ""}`);
   }
 
   const terms: string[] = [];
-  if (s.price_info) terms.push(`цена: ${s.price_info}`);
-  if (s.min_order) terms.push(`MOQ: ${s.min_order}`);
-  if (s.delivery_terms) terms.push(`доставка: ${s.delivery_terms}`);
+  if (s.min_order) terms.push(`MOQ: ${truncateText(s.min_order, 44)}`);
+  if (s.price_info) terms.push(`цена: ${truncateText(s.price_info, 36)}`);
+  if (s.delivery_terms && terms.length < 2) {
+    terms.push(`доставка: ${truncateText(s.delivery_terms, 64)}`);
+  }
   if (terms.length > 0) {
-    reasons.push(terms.slice(0, 2).join("; "));
+    reasons.push(terms.join(" · "));
   }
 
   const contacts: string[] = [];
-  if (s.messengers.length > 0) contacts.push("Telegram/WhatsApp");
+  for (const m of s.messengers) {
+    if (isWhatsAppUrl(m)) {
+      contacts.push("WhatsApp");
+      break;
+    }
+    const tg = getTelegramContactInfo(m, s.telegram_contacts);
+    if (tg?.canDm) {
+      contacts.push(`${tg.kindLabel} (@${tg.handle})`);
+      break;
+    }
+  }
   if (s.phones.length > 0) contacts.push(s.phones[0]);
   if (s.emails.length > 0) contacts.push(s.emails[0]);
-  if (s.rating) {
-    const rev = s.reviews_count ? ` (${s.reviews_count} отз.)` : "";
-    contacts.push(`рейтинг ${s.rating.toFixed(1)}★${rev}`);
-  }
   if (contacts.length > 0) {
-    reasons.push(`Прямые контакты: ${contacts.slice(0, 3).join(", ")}`);
-  }
-
-  if (s.certificates_and_compliance.length > 0) {
-    reasons.push(`Документы: ${s.certificates_and_compliance.slice(0, 4).join(", ")}`);
+    reasons.push(`Связь: ${contacts.slice(0, 3).join(", ")}`);
   }
 
   return reasons.slice(0, 3);
@@ -187,15 +201,17 @@ function buildReasonsForSupplier(s: SupplierCard): string[] {
 
 function buildVerifyNext(s: SupplierCard): string {
   const missing: string[] = [];
-  if (!s.price_info) missing.push("актуальный прайс");
+  if (!s.price_info || s.price_info.toLowerCase().includes("по запросу")) {
+    missing.push("актуальный прайс");
+  }
   if (!s.min_order) missing.push("MOQ");
   if (!s.delivery_terms) missing.push("график доставки");
   if (s.certificates_and_compliance.length === 0) missing.push("сертификаты/ЭДО");
-  if (!s.inn && !s.dadata) missing.push("ИНН для договора");
+  if (!s.inn && !s.dadata) missing.push("ИНН");
   if (missing.length === 0) {
-    return "Все ключевые поля есть - запросите актуальное наличие и тестовую поставку";
+    return "Все ключевые условия подтверждены - можно запрашивать наличие и тестовую отгрузку";
   }
-  return `Уточнить в запросе КП: ${missing.slice(0, 3).join(", ")}`;
+  return `Уточнить в КП: ${missing.slice(0, 3).join(", ")}`;
 }
 
 export function buildDecisionRecommendation(

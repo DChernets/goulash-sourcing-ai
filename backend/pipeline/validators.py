@@ -347,6 +347,11 @@ def _merge_card(primary: SupplierCard, duplicate: SupplierCard) -> SupplierCard:
     primary.phones = list(dict.fromkeys([*primary.phones, *duplicate.phones]))
     primary.emails = list(dict.fromkeys([*primary.emails, *duplicate.emails]))
     primary.messengers = list(dict.fromkeys([*primary.messengers, *duplicate.messengers]))
+    seen_tg = {tc.handle.lower() for tc in primary.telegram_contacts}
+    for tc in duplicate.telegram_contacts:
+        if tc.handle.lower() not in seen_tg:
+            seen_tg.add(tc.handle.lower())
+            primary.telegram_contacts.append(tc)
     primary.city_or_regions = list(
         dict.fromkeys([*primary.city_or_regions, *duplicate.city_or_regions])
     )

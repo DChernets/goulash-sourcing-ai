@@ -5,6 +5,7 @@ import {
   Download,
   RefreshCw,
   Scale,
+  SlidersHorizontal,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -31,6 +32,7 @@ import {
   type BuyerPrefs,
   DEFAULT_BUYER_PREFS,
   type DecisionPriority,
+  PRIORITY_OPTIONS,
   buildDecisionRecommendation,
   evaluateSupplierWithPriority,
 } from "./decision";
@@ -47,16 +49,8 @@ import type {
 } from "./types";
 import { humanizeFetchError } from "./utils";
 
-type FilterKey =
-  | "all"
-  | "maps"
-  | "b2b"
-  | "sensor"
-  | "egrul"
-  | "price"
-  | "moq"
-  | "docs"
-  | "shortlist";
+type TabKey = "all" | "egrul" | "price" | "moq" | "shortlist";
+type SourceFilterKey = "all" | "web" | "maps" | "b2b" | "sensor";
 type SortKey = "score" | "age" | "contacts";
 
 export function App() {
@@ -76,8 +70,11 @@ export function App() {
 
   const [priority, setPriority] = useState<DecisionPriority>("balanced");
   const [buyerPrefs, setBuyerPrefs] = useState<BuyerPrefs>(DEFAULT_BUYER_PREFS);
-  const [filterKey, setFilterKey] = useState<FilterKey>("all");
+  const [tabKey, setTabKey] = useState<TabKey>("all");
+  const [sourceFilter, setSourceFilter] = useState<SourceFilterKey>("all");
   const [sortKey, setSortKey] = useState<SortKey>("score");
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const filtersRef = useRef<HTMLDivElement>(null);
   const [showFailedSites, setShowFailedSites] = useState(false);
 
   const [compareIds, setCompareIds] = useState<string[]>([]);
@@ -90,6 +87,24 @@ export function App() {
   useEffect(() => {
     applyTheme(theme);
   }, [theme]);
+
+  useEffect(() => {
+    if (!filtersOpen) return;
+    const onDocClick = (e: MouseEvent) => {
+      if (filtersRef.current && !filtersRef.current.contains(e.target as Node)) {
+        setFiltersOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setFiltersOpen(false);
+    };
+    document.addEventListener("mousedown", onDocClick);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onDocClick);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [filtersOpen]);
 
   const loadSearchDetail = async (searchId: string) => {
     setLoadingDetail(true);
@@ -241,14 +256,17 @@ export function App() {
   const visibleEvaluated = useMemo(() => {
     const filtered = evaluatedOk.filter((ev) => {
       const s = ev.supplier;
-      if (filterKey === "maps") return s.source_type === "maps" || s.source_type === "twogis";
-      if (filterKey === "b2b") return s.source_type === "b2b";
-      if (filterKey === "sensor") return s.source_type === "sensor";
-      if (filterKey === "egrul") return s.dadata !== null;
-      if (filterKey === "price") return Boolean(s.price_info);
-      if (filterKey === "moq") return Boolean(s.min_order);
-      if (filterKey === "docs") return s.certificates_and_compliance.length > 0;
-      if (filterKey === "shortlist") return s.status === "shortlist";
+      if (sourceFilter === "web" && s.source_type !== "web") return false;
+      if (sourceFilter === "maps" && s.source_type !== "maps" && s.source_type !== "twogis") {
+        return false;
+      }
+      if (sourceFilter === "b2b" && s.source_type !== "b2b") return false;
+      if (sourceFilter === "sensor" && s.source_type !== "sensor") return false;
+
+      if (tabKey === "egrul") return s.dadata !== null;
+      if (tabKey === "price") return Boolean(s.price_info);
+      if (tabKey === "moq") return Boolean(s.min_order);
+      if (tabKey === "shortlist") return s.status === "shortlist";
       return true;
     });
 
@@ -265,7 +283,7 @@ export function App() {
       }
       return b.score - a.score;
     });
-  }, [evaluatedOk, filterKey, sortKey]);
+  }, [evaluatedOk, tabKey, sourceFilter, sortKey]);
 
   const drawerSupplier = useMemo(
     () => (activeSearch?.suppliers || []).find((s) => s.id === drawerSupplierId) || null,
@@ -277,16 +295,16 @@ export function App() {
     [okSuppliers, compareIds],
   );
 
-  const filterCounts = useMemo(
+  const counts = useMemo(
     () => ({
       all: okSuppliers.length,
+      web: okSuppliers.filter((s) => s.source_type === "web").length,
       maps: okSuppliers.filter((s) => s.source_type === "maps" || s.source_type === "twogis").length,
       b2b: okSuppliers.filter((s) => s.source_type === "b2b").length,
       sensor: okSuppliers.filter((s) => s.source_type === "sensor").length,
       egrul: okSuppliers.filter((s) => s.dadata !== null).length,
       price: okSuppliers.filter((s) => Boolean(s.price_info)).length,
       moq: okSuppliers.filter((s) => Boolean(s.min_order)).length,
-      docs: okSuppliers.filter((s) => s.certificates_and_compliance.length > 0).length,
       shortlist: okSuppliers.filter((s) => s.status === "shortlist").length,
     }),
     [okSuppliers],
@@ -294,6 +312,8 @@ export function App() {
 
   const leader1Id = recommendation.primary?.item.supplier.id;
   const leader2Id = recommendation.backup?.item.supplier.id;
+  const activePrefsCount = Object.values(buyerPrefs).filter(Boolean).length;
+  const totalFilterBadge = activePrefsCount + (sourceFilter !== "all" ? 1 : 0);
 
   const handleCompareTop3 = () => {
     const topIds = [...evaluatedOk]
@@ -307,6 +327,12 @@ export function App() {
     }
   };
 
+  const summaryBits: string[] = [`${counts.all} поставщиков`];
+  if (counts.egrul > 0) summaryBits.push(`${counts.egrul} в ЕГРЮЛ`);
+  if (counts.maps > 0) summaryBits.push(`${counts.maps} на картах`);
+  if (counts.b2b > 0) summaryBits.push(`${counts.b2b} в B2B`);
+  if (counts.sensor > 0) summaryBits.push(`${counts.sensor} в Telegram`);
+
   return (
     <div className="min-h-screen bg-[var(--bg)] pb-24 text-[var(--text)]">
       <Header
@@ -316,7 +342,7 @@ export function App() {
         onOpenArchitecture={() => setArchOpen(true)}
       />
 
-      <main className="mx-auto max-w-7xl space-y-5 px-4 py-5 sm:px-6">
+      <main className="mx-auto max-w-6xl space-y-5 px-4 py-5 sm:px-6">
         <SearchBar
           searches={searches}
           activeSearchId={activeSearch?.id ?? null}
@@ -343,57 +369,36 @@ export function App() {
 
         {activeSearch && !isSearching ? (
           <section className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--card-border)] bg-[var(--card-bg)] px-4 py-3 shadow-[0_2px_12px_var(--shadow)]">
+            {/* Calm typographic results header directly on canvas (no extra boxed chrome) */}
+            <div className="flex flex-wrap items-end justify-between gap-3 pt-1">
               <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <h1 className="text-base font-bold text-[var(--text)]">
-                    {activeSearch.category} - {activeSearch.city}
-                  </h1>
-                  <span className="mono-nums rounded-full border border-[var(--card-border)] bg-[var(--surface)] px-2.5 py-0.5 text-xs font-semibold text-[var(--text)]">
-                    Найдено: {okSuppliers.length}
-                  </span>
-                  {filterCounts.maps > 0 ? (
-                    <span className="mono-nums rounded-full border border-[var(--badge-amber-border)] bg-[var(--badge-amber-bg)] px-2.5 py-0.5 text-xs font-semibold text-[var(--c-amber)]">
-                      Карты: {filterCounts.maps}
-                    </span>
-                  ) : null}
-                  {filterCounts.b2b > 0 ? (
-                    <span className="mono-nums rounded-full border border-[var(--primary-border)] bg-[var(--primary-soft)] px-2.5 py-0.5 text-xs font-semibold text-[var(--c-link)]">
-                      B2B: {filterCounts.b2b}
-                    </span>
-                  ) : null}
-                  {filterCounts.sensor > 0 ? (
-                    <span className="mono-nums rounded-full border border-[var(--badge-cyan-border)] bg-[var(--badge-cyan-bg)] px-2.5 py-0.5 text-xs font-semibold text-[var(--c-cyan)]">
-                      Telegram: {filterCounts.sensor}
-                    </span>
-                  ) : null}
-                  <span className="mono-nums rounded-full border border-[var(--badge-green-border)] bg-[var(--badge-green-bg)] px-2.5 py-0.5 text-xs font-semibold text-[var(--c-green)]">
-                    ЕГРЮЛ: {filterCounts.egrul}
-                  </span>
-                </div>
-                {activeSearch.requirements.length > 0 ? (
-                  <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-                    Требования: {activeSearch.requirements.join(", ")}
-                  </p>
-                ) : null}
+                <h1 className="text-lg font-bold tracking-tight text-[var(--text)]">
+                  {activeSearch.category} - {activeSearch.city}
+                </h1>
+                <p className="mt-0.5 text-xs text-[var(--text-muted)]">
+                  {summaryBits.join(" · ")}
+                  {activeSearch.requirements.length > 0
+                    ? ` · требования: ${activeSearch.requirements.join(", ")}`
+                    : ""}
+                </p>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-1.5">
                 <button
                   type="button"
                   onClick={() => void handleRefreshActiveSearch()}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--card-border)] bg-[var(--surface)] px-3 py-1.5 text-xs font-semibold text-[var(--text)] hover:bg-[var(--surface-hover)]"
+                  className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-[var(--text-muted)] transition hover:bg-[var(--veil)] hover:text-[var(--text)]"
                 >
                   <RefreshCw className="h-3.5 w-3.5" />
-                  <span>Обновить выдачу</span>
+                  <span>Обновить</span>
                 </button>
                 {okSuppliers.length > 0 ? (
                   <a
                     href={getExportCsvUrl(activeSearch.id)}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--card-border)] bg-[var(--surface)] px-3 py-1.5 text-xs font-semibold text-[var(--text)] hover:bg-[var(--surface-hover)]"
+                    className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-[var(--text-muted)] transition hover:bg-[var(--veil)] hover:text-[var(--text)]"
                   >
                     <Download className="h-3.5 w-3.5" />
-                    <span>Экспорт CSV</span>
+                    <span>CSV</span>
                   </a>
                 ) : null}
               </div>
@@ -401,75 +406,185 @@ export function App() {
 
             {okSuppliers.length > 0 ? (
               <DecisionBanner
-                priority={priority}
-                prefs={buyerPrefs}
                 recommendation={recommendation}
-                onChangePriority={setPriority}
-                onChangePrefs={setBuyerPrefs}
+                hasActivePrefs={activePrefsCount > 0}
                 onOpenRfq={(sup) => setRfqSupplier(sup)}
                 onOpenDetails={(sup) => setDrawerSupplierId(sup.id)}
                 onCompareTop3={handleCompareTop3}
               />
             ) : null}
 
+            {/* Unified list controls right above the supplier list */}
             {okSuppliers.length > 0 ? (
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex flex-wrap items-center gap-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--card-border)] pb-2">
+                <nav className="flex flex-wrap items-center gap-1" aria-label="Фильтр списка">
                   {(
                     [
-                      ["all", `Все (${filterCounts.all})`],
-                      ...(filterCounts.maps > 0
-                        ? ([["maps", `Карты (${filterCounts.maps})`]] as [FilterKey, string][])
-                        : []),
-                      ...(filterCounts.b2b > 0
-                        ? ([["b2b", `B2B-площадки (${filterCounts.b2b})`]] as [FilterKey, string][])
-                        : []),
-                      ...(filterCounts.sensor > 0
-                        ? ([["sensor", `Telegram · Sensor (${filterCounts.sensor})`]] as [
-                            FilterKey,
-                            string,
-                          ][])
-                        : []),
-                      ["egrul", `С ЕГРЮЛ (${filterCounts.egrul})`],
-                      ["price", `С ценой (${filterCounts.price})`],
-                      ["moq", `С MOQ (${filterCounts.moq})`],
-                      ["docs", `С документами (${filterCounts.docs})`],
-                      ["shortlist", `В шортлисте (${filterCounts.shortlist})`],
-                    ] as [FilterKey, string][]
-                  ).map(([key, label]) => (
+                      ["all", `Все`, counts.all],
+                      ["egrul", `ЕГРЮЛ`, counts.egrul],
+                      ["price", `С ценой`, counts.price],
+                      ["moq", `С MOQ`, counts.moq],
+                      ["shortlist", `Шортлист`, counts.shortlist],
+                    ] as [TabKey, string, number][]
+                  ).map(([key, label, cnt]) => {
+                    const active = tabKey === key;
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() => setTabKey(key)}
+                        className={`relative rounded-md px-2.5 py-1.5 text-xs transition ${
+                          active
+                            ? "font-semibold text-[var(--c-link)]"
+                            : "font-medium text-[var(--text-muted)] hover:bg-[var(--veil)] hover:text-[var(--text)]"
+                        }`}
+                      >
+                        <span>
+                          {label}{" "}
+                          <span className="mono-nums opacity-70">{cnt}</span>
+                        </span>
+                        {active ? (
+                          <span className="absolute right-2 -bottom-2 left-2 h-0.5 rounded-full bg-[var(--primary)]" />
+                        ) : null}
+                      </button>
+                    );
+                  })}
+                </nav>
+
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <label className="inline-flex items-center gap-1.5 text-[var(--text-muted)]">
+                    <span className="hidden sm:inline">Приоритет:</span>
+                    <select
+                      aria-label="Приоритет выбора поставщика"
+                      value={priority}
+                      onChange={(e) => setPriority(e.target.value as DecisionPriority)}
+                      className="rounded-lg border border-[var(--card-border)] bg-[var(--card-bg)] px-2.5 py-1.5 text-xs font-medium text-[var(--text)] focus:border-[var(--primary)] focus:outline-none"
+                    >
+                      {PRIORITY_OPTIONS.map((opt) => (
+                        <option key={opt.key} value={opt.key}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <div className="relative" ref={filtersRef}>
                     <button
-                      key={key}
                       type="button"
-                      onClick={() => setFilterKey(key)}
-                      className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition ${
-                        filterKey === key
-                          ? "border-[var(--primary)] bg-[var(--primary)] text-white"
-                          : "border-[var(--card-border)] bg-[var(--card-bg)] text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text)]"
+                      onClick={() => setFiltersOpen((v) => !v)}
+                      aria-expanded={filtersOpen}
+                      className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
+                        totalFilterBadge > 0
+                          ? "border-[var(--primary-border)] bg-[var(--primary-soft)] text-[var(--c-link)]"
+                          : "border-[var(--card-border)] bg-[var(--card-bg)] text-[var(--text-muted)] hover:text-[var(--text)]"
                       }`}
                     >
-                      {label}
+                      <SlidersHorizontal className="h-3.5 w-3.5" />
+                      <span>
+                        Фильтры{totalFilterBadge > 0 ? ` (${totalFilterBadge})` : ""}
+                      </span>
                     </button>
-                  ))}
-                </div>
 
-                <div className="flex items-center gap-2 text-xs">
-                  <span className="text-[var(--text-muted)]">Сортировка:</span>
+                    {filtersOpen ? (
+                      <div className="absolute right-0 top-full z-30 mt-2 w-72 rounded-xl border border-[var(--card-border)] bg-[var(--card-bg)] p-3.5 text-xs shadow-[0_12px_30px_var(--shadow)]">
+                        <div className="mb-2 flex items-center justify-between">
+                          <span className="font-bold text-[var(--text)]">
+                            Источник и условия
+                          </span>
+                          {totalFilterBadge > 0 ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSourceFilter("all");
+                                setBuyerPrefs(DEFAULT_BUYER_PREFS);
+                              }}
+                              className="text-[11px] font-semibold text-[var(--c-link)] hover:underline"
+                            >
+                              Сбросить
+                            </button>
+                          ) : null}
+                        </div>
+
+                        <div className="mb-3 space-y-1 border-b border-[var(--card-border)] pb-3">
+                          <div className="mb-1.5 text-[11px] font-medium text-[var(--text-dim)]">
+                            По источнику
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {(
+                              [
+                                ["all", `Все (${counts.all})`],
+                                ...(counts.web > 0 ? [["web", `Сайты (${counts.web})`]] : []),
+                                ...(counts.maps > 0 ? [["maps", `Карты (${counts.maps})`]] : []),
+                                ...(counts.b2b > 0 ? [["b2b", `B2B (${counts.b2b})`]] : []),
+                                ...(counts.sensor > 0
+                                  ? [["sensor", `Telegram (${counts.sensor})`]]
+                                  : []),
+                              ] as [SourceFilterKey, string][]
+                            ).map(([k, lbl]) => (
+                              <button
+                                key={k}
+                                type="button"
+                                onClick={() => setSourceFilter(k)}
+                                className={`rounded-md px-2 py-1 text-[11px] font-medium transition ${
+                                  sourceFilter === k
+                                    ? "bg-[var(--primary)] text-white"
+                                    : "bg-[var(--surface)] text-[var(--text-muted)] hover:text-[var(--text)]"
+                                }`}
+                              >
+                                {lbl}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <div className="text-[11px] font-medium text-[var(--text-dim)]">
+                            Приоритет в рекомендации #1
+                          </div>
+                          {(
+                            [
+                              ["onlyEgrul", "Только с действующим ЕГРЮЛ"],
+                              ["onlyDirectMessenger", "Только с личным Telegram / WA"],
+                              ["needDocs", "Нужны документы (Меркурий / ЭДО)"],
+                              ["needSmallMoq", "Нужен понятный MOQ"],
+                            ] as [keyof BuyerPrefs, string][]
+                          ).map(([key, label]) => (
+                            <label
+                              key={key}
+                              className="flex cursor-pointer items-center gap-2 rounded-md p-1 hover:bg-[var(--veil)]"
+                            >
+                              <input
+                                type="checkbox"
+                                checked={buyerPrefs[key]}
+                                onChange={(e) =>
+                                  setBuyerPrefs({ ...buyerPrefs, [key]: e.target.checked })
+                                }
+                                className="h-3.5 w-3.5 rounded accent-[var(--primary)]"
+                              />
+                              <span className="text-[var(--text)]">{label}</span>
+                            </label>
+                          ))}
+                        </div>
+                      </div>
+                    ) : null}
+                  </div>
+
                   <select
                     aria-label="Сортировка поставщиков"
                     value={sortKey}
                     onChange={(e) => setSortKey(e.target.value as SortKey)}
-                    className="rounded-lg border border-[var(--card-border)] bg-[var(--card-bg)] px-2.5 py-1.5 text-xs font-semibold text-[var(--text)] focus:border-[var(--primary)] focus:outline-none"
+                    className="rounded-lg border border-[var(--card-border)] bg-[var(--card-bg)] px-2.5 py-1.5 text-xs font-medium text-[var(--text)] focus:border-[var(--primary)] focus:outline-none"
                   >
-                    <option value="score">По оценке (под выбранный приоритет)</option>
-                    <option value="age">По стажу юрлица (ЕГРЮЛ)</option>
-                    <option value="contacts">По числу контактов</option>
+                    <option value="score">По оценке</option>
+                    <option value="age">По стажу ЕГРЮЛ</option>
+                    <option value="contacts">По контактам</option>
                   </select>
                 </div>
               </div>
             ) : null}
 
             {loadingDetail ? (
-              <div className="rounded-xl border border-[var(--card-border)] bg-[var(--card-bg)] p-8 text-center text-xs text-[var(--text-muted)]">
+              <div className="surface-card rounded-xl p-8 text-center text-xs text-[var(--text-muted)]">
                 Загружаем карточки поставщиков...
               </div>
             ) : visibleEvaluated.length > 0 ? (
@@ -497,13 +612,13 @@ export function App() {
                 })}
               </div>
             ) : (
-              <div className="rounded-xl border border-[var(--card-border)] bg-[var(--card-bg)] p-8 text-center text-xs text-[var(--text-muted)]">
-                По выбранному фильтру поставщиков нет. Сбросьте фильтр или запустите новый поиск.
+              <div className="surface-card rounded-xl p-8 text-center text-xs text-[var(--text-muted)]">
+                По выбранным фильтрам поставщиков нет. Сбросьте фильтры или выберите вкладку "Все".
               </div>
             )}
 
             {failedSuppliers.length > 0 ? (
-              <div className="rounded-xl border border-[var(--card-border)] bg-[var(--card-bg)]">
+              <div className="surface-card rounded-xl">
                 <button
                   type="button"
                   onClick={() => setShowFailedSites((v) => !v)}
@@ -526,7 +641,7 @@ export function App() {
                           href={f.source_url}
                           target="_blank"
                           rel="noreferrer"
-                          className="font-semibold text-[var(--c-link)] hover:underline"
+                          className="font-medium text-[var(--c-link)] hover:underline"
                         >
                           {f.domain}
                         </a>
@@ -544,7 +659,7 @@ export function App() {
       </main>
 
       {compareIds.length >= 1 ? (
-        <div className="fixed inset-x-0 bottom-4 z-40 mx-auto flex max-w-xl items-center justify-between gap-3 rounded-2xl border border-[var(--border-strong)] bg-[var(--header-bg)] px-4 py-3 text-xs text-[var(--text)] shadow-2xl">
+        <div className="fixed inset-x-0 bottom-4 z-40 mx-auto flex max-w-xl items-center justify-between gap-3 rounded-2xl border border-[var(--border-strong)] bg-[var(--header-bg)] px-4 py-2.5 text-xs text-[var(--text)] shadow-2xl">
           <div>
             Выбрано для сравнения: <span className="mono-nums font-bold">{compareIds.length}</span>{" "}
             (нужно 2-4)
@@ -564,7 +679,7 @@ export function App() {
               className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--primary)] px-3.5 py-1.5 font-semibold text-white transition hover:bg-[var(--primary-hover)] disabled:cursor-not-allowed disabled:opacity-45"
             >
               <Scale className="h-3.5 w-3.5" />
-              <span>Сравнить выбранных</span>
+              <span>Сравнить</span>
             </button>
           </div>
         </div>

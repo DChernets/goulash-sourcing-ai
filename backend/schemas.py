@@ -18,6 +18,17 @@ SupplierType = Literal[
 SupplierStatus = Literal["new", "rfq_sent", "shortlist", "rejected"]
 SourceType = Literal["web", "maps", "b2b", "sensor", "twogis"]
 SearchStatus = Literal["pending", "running", "completed", "failed"]
+TelegramEntityKind = Literal["person", "bot", "channel", "group", "unknown"]
+
+
+class VerifiedTelegramContact(BaseModel):
+    """Telegram handle classified by public t.me preview metadata."""
+
+    url: str
+    handle: str
+    kind: TelegramEntityKind = "unknown"
+    title: str | None = None
+    can_dm: bool = False
 
 
 class SearchCreateRequest(BaseModel):
@@ -93,6 +104,7 @@ class SupplierCard(BaseModel):
     phones: list[str] = Field(default_factory=list)
     emails: list[str] = Field(default_factory=list)
     messengers: list[str] = Field(default_factory=list)
+    telegram_contacts: list[VerifiedTelegramContact] = Field(default_factory=list)
     min_order: str | None = None
     price_info: str | None = None
     delivery_terms: str | None = None

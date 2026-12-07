@@ -1,4 +1,10 @@
-import type { SupplierStatus, SupplierType } from "./types";
+import type {
+  SupplierCard,
+  SupplierStatus,
+  SupplierType,
+  TelegramEntityKind,
+  VerifiedTelegramContact,
+} from "./types";
 
 export const SUPPLIER_TYPE_LABELS: Record<SupplierType, string> = {
   manufacturer: "Производитель",
@@ -41,6 +47,16 @@ export const FIELD_LABELS: Record<string, string> = {
   certificates: "Сертификаты / ЭДО",
 };
 
+export function cleanRepeatedWords(text: string): string {
+  return text.replace(/\b([А-Яа-яЁёA-Za-z]{3,})\s+\1\b/gi, "$1");
+}
+
+export function truncateText(text: string, maxLen = 88): string {
+  const clean = cleanRepeatedWords(text).replace(/\s+/g, " ").trim();
+  if (clean.length <= maxLen) return clean;
+  return `${clean.slice(0, maxLen - 1).trimEnd()}…`;
+}
+
 export function formatRuDate(iso: string): string {
   const dt = new Date(iso);
   if (Number.isNaN(dt.getTime())) return iso;
@@ -69,35 +85,94 @@ export function telHref(phone: string): string {
   return `tel:${digits}`;
 }
 
-export function messengerLabel(url: string): string {
-  const low = url.toLowerCase();
-  if (low.includes("t.me/")) {
-    return `TG: ${url.replace(/^https?:\/\/(www\.)?t\.me\//i, "@").split(/[?/]/)[0]}`;
-  }
-  if (low.includes("wa.me/") || low.includes("whatsapp")) return "WhatsApp";
-  return url;
-}
-
-export interface ParsedTelegramLink {
+export interface TelegramContactInfo {
   handle: string;
-  isBot: boolean;
+  kind: TelegramEntityKind;
+  title: string | null;
+  canDm: boolean;
+  kindLabel: string;
   openUrl: string;
   prefilledUrl: (text: string) => string;
 }
 
-export function parseTelegramLink(url: string): ParsedTelegramLink | null {
+const TG_KIND_LABELS: Record<TelegramEntityKind, string> = {
+  person: "Личный TG",
+  bot: "Бот TG",
+  channel: "Канал TG",
+  group: "Группа TG",
+  unknown: "TG",
+};
+
+export function getTelegramContactInfo(
+  url: string,
+  verifiedContacts?: VerifiedTelegramContact[],
+): TelegramContactInfo | null {
   const m = url.match(/t\.me\/([A-Za-z0-9_]+)/i);
   if (!m) return null;
   const handle = m[1];
-  const isBot = handle.toLowerCase().endsWith("bot");
+  const matched = verifiedContacts?.find(
+    (c) => c.handle.toLowerCase() === handle.toLowerCase(),
+  );
+  const kind: TelegramEntityKind =
+    matched?.kind || (handle.toLowerCase().endsWith("bot") ? "bot" : "unknown");
+  const canDm = matched ? matched.can_dm : kind === "bot";
   const base = `https://t.me/${handle}`;
+
   return {
     handle,
-    isBot,
+    kind,
+    title: matched?.title || null,
+    canDm,
+    kindLabel: TG_KIND_LABELS[kind],
     openUrl: base,
     prefilledUrl: (text: string) =>
-      isBot ? base : `${base}?text=${encodeURIComponent(text.slice(0, 1200))}`,
+      kind === "person" ? `${base}?text=${encodeURIComponent(text.slice(0, 1200))}` : base,
   };
+}
+
+export function messengerLabel(
+  url: string,
+  verifiedContacts?: VerifiedTelegramContact[],
+): string {
+  const tg = getTelegramContactInfo(url, verifiedContacts);
+  if (tg) {
+    return `${tg.kindLabel}: @${tg.handle}`;
+  }
+  const low = url.toLowerCase();
+  if (low.includes("wa.me/") || low.includes("whatsapp")) return "WhatsApp";
+  return url;
+}
+
+export function isWhatsAppUrl(url: string): boolean {
+  const low = url.toLowerCase();
+  return low.includes("wa.me/") || low.includes("whatsapp");
+}
+
+export function hasDirectMessengerContact(supplier: SupplierCard): boolean {
+  return supplier.messengers.some((m) => {
+    if (isWhatsAppUrl(m)) return true;
+    const tg = getTelegramContactInfo(m, supplier.telegram_contacts);
+    return Boolean(tg && tg.canDm);
+  });
+}
+
+export function pickPreferredMessenger(supplier: SupplierCard): string {
+  if (supplier.messengers.length === 0) return "";
+  const ranked = [...supplier.messengers].sort((a, b) => {
+    const scoreOf = (u: string): number => {
+      const tg = getTelegramContactInfo(u, supplier.telegram_contacts);
+      if (tg) {
+        if (tg.kind === "person") return 4;
+        if (tg.kind === "bot") return 2;
+        if (tg.kind === "unknown") return 1;
+        return 0; // channel / group
+      }
+      if (isWhatsAppUrl(u)) return 3;
+      return 1;
+    };
+    return scoreOf(b) - scoreOf(a);
+  });
+  return ranked[0] || "";
 }
 
 export function buildWhatsAppSendUrl(url: string, text: string): string | null {
