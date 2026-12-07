@@ -51,6 +51,110 @@ export function cleanRepeatedWords(text: string): string {
   return text.replace(/\b([А-Яа-яЁёA-Za-z]{3,})\s+\1\b/gi, "$1");
 }
 
+function punycodeLabelToUnicode(label: string): string {
+  if (!label.toLowerCase().startsWith("xn--")) return label;
+  const input = label.slice(4);
+  const output: number[] = [];
+  const delim = input.lastIndexOf("-");
+  let pos = 0;
+  if (delim > 0) {
+    for (let j = 0; j < delim; j++) {
+      output.push(input.charCodeAt(j));
+    }
+    pos = delim + 1;
+  }
+
+  let n = 128;
+  let i = 0;
+  let bias = 72;
+
+  const adapt = (deltaInput: number, numPoints: number, firstTime: boolean): number => {
+    let delta = firstTime ? Math.floor(deltaInput / 700) : deltaInput >> 1;
+    delta += Math.floor(delta / numPoints);
+    let k = 0;
+    while (delta > ((36 - 1) * 26) >> 1) {
+      delta = Math.floor(delta / 35);
+      k += 36;
+    }
+    return k + Math.floor((36 * delta) / (delta + 38));
+  };
+
+  try {
+    while (pos < input.length) {
+      const oldi = i;
+      let w = 1;
+      for (let k = 36; ; k += 36) {
+        if (pos >= input.length) return label;
+        const cp = input.charCodeAt(pos++);
+        const digit =
+          cp >= 48 && cp <= 57
+            ? cp - 48 + 26
+            : cp >= 65 && cp <= 90
+              ? cp - 65
+              : cp >= 97 && cp <= 122
+                ? cp - 97
+                : 36;
+        if (digit >= 36) return label;
+        i += digit * w;
+        const t = k <= bias ? 1 : k >= bias + 26 ? 26 : k - bias;
+        if (digit < t) break;
+        w *= 36 - t;
+      }
+      const nextLen = output.length + 1;
+      bias = adapt(i - oldi, nextLen, oldi === 0);
+      n += Math.floor(i / nextLen);
+      i %= nextLen;
+      output.splice(i, 0, n);
+      i++;
+    }
+    return String.fromCodePoint(...output);
+  } catch {
+    return label;
+  }
+}
+
+export function formatDisplayDomain(domain: string): string {
+  if (!domain) return domain;
+  return domain
+    .split(".")
+    .map((part) => punycodeLabelToUnicode(part))
+    .join(".");
+}
+
+export function formatDisplayUrl(url: string): string {
+  if (!url) return url;
+  try {
+    const parsed = new URL(url);
+    const decodedHost = formatDisplayDomain(parsed.hostname);
+    let decodedTail = `${parsed.pathname}${parsed.search}`;
+    try {
+      decodedTail = decodeURIComponent(decodedTail);
+    } catch {
+      // Keep raw tail if incomplete percent-encoding
+    }
+    const cleanTail = decodedTail === "/" ? "" : decodedTail;
+    return `${parsed.protocol}//${decodedHost}${cleanTail}`;
+  } catch {
+    return url;
+  }
+}
+
+export function unwrapExternalUrl(url: string): string {
+  if (!url) return url;
+  try {
+    const parsed = new URL(url);
+    if (parsed.hostname.includes("2gis.ru") && parsed.pathname.startsWith("/museum")) {
+      const ret = parsed.searchParams.get("return_url");
+      if (ret && (ret.startsWith("http://") || ret.startsWith("https://"))) {
+        return ret;
+      }
+    }
+  } catch {
+    // Keep original URL on parse failure
+  }
+  return url;
+}
+
 export function truncateText(text: string, maxLen = 88): string {
   const clean = cleanRepeatedWords(text).replace(/\s+/g, " ").trim();
   if (clean.length <= maxLen) return clean;

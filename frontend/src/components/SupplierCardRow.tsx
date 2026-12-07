@@ -19,6 +19,7 @@ import {
   SUPPLIER_TYPE_LABELS,
   cleanRepeatedWords,
   formatAgeYears,
+  formatDisplayDomain,
   getMessengerHref,
   getTelegramContactInfo,
   messengerLabel,
@@ -151,7 +152,7 @@ export function SupplierCardRow({
                 rel="noreferrer"
                 className="inline-flex items-center gap-1 font-medium text-[var(--c-link)] hover:underline"
               >
-                <span>{supplier.domain}</span>
+                <span>{formatDisplayDomain(supplier.domain)}</span>
                 <ExternalLink className="h-3 w-3" />
               </a>
               {supplier.maps_url && supplier.maps_url !== supplier.source_url ? (

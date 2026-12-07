@@ -57,7 +57,7 @@ import type {
   SupplierCard,
   SupplierStatus,
 } from "./types";
-import { formatRuDate, humanizeFetchError } from "./utils";
+import { formatDisplayDomain, formatRuDate, humanizeFetchError } from "./utils";
 
 type TabKey = "all" | "egrul" | "price" | "moq" | "shortlist";
 type SourceFilterKey = "all" | "web" | "maps" | "b2b" | "sensor";
@@ -843,7 +843,7 @@ export function App() {
                           rel="noreferrer"
                           className="font-medium text-[var(--c-link)] hover:underline"
                         >
-                          {f.domain}
+                          {formatDisplayDomain(f.domain)}
                         </a>
                         <span className="text-[var(--text-muted)]">
                           {humanizeFetchError(f.fetch_status, f.product_assortment_summary)}

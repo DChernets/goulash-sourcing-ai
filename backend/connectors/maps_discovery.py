@@ -16,6 +16,7 @@ from backend.connectors.base import (
     SupplierConnector,
 )
 from backend.connectors.web_discovery import classify_domain, normalize_domain
+from backend.pipeline.validators import localize_ru_address
 
 RETAIL_CHAIN_KEYWORDS = (
     "пятёрочка",
@@ -86,7 +87,8 @@ def parse_maps_chunk(chunk: Any) -> MapsPlaceParsed | None:
         if "**title:**" in low and not title:
             title = _clean_field_value(clean)
         elif "**address:**" in low:
-            address = _clean_field_value(clean) or None
+            raw_addr = _clean_field_value(clean) or None
+            address = localize_ru_address(raw_addr)
         elif "**rating:**" in low:
             val = _clean_field_value(clean)
             m = RATING_RE.search(val)

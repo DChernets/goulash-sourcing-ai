@@ -39,6 +39,17 @@ class ReviewSource(BaseModel):
     url: str
 
 
+class ReviewSnippet(BaseModel):
+    """Concrete excerpt from a real online review for buyer inspection."""
+
+    platform: str = ""
+    author: str | None = None
+    date: str | None = None
+    rating: float | None = None
+    quote: str
+    url: str | None = None
+
+
 class SupplierReputation(BaseModel):
     """Grounded online reputation and reviews summary for a supplier."""
 
@@ -47,6 +58,7 @@ class SupplierReputation(BaseModel):
     summary: str = ""
     pros: list[str] = Field(default_factory=list)
     cons: list[str] = Field(default_factory=list)
+    snippets: list[ReviewSnippet] = Field(default_factory=list)
     sources: list[ReviewSource] = Field(default_factory=list)
     checked_at: datetime
 

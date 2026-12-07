@@ -259,6 +259,12 @@
     text-wrap: pretty;
   }
 
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]),
+  select:not(:disabled) {
+    cursor: pointer;
+  }
+
   button:not(:disabled):active {
     transform: scale(0.985);
     transition: transform 90ms ease-out;

@@ -18,6 +18,7 @@ import {
   buildMailtoUrl,
   buildWhatsAppSendUrl,
   buildYandexMailUrl,
+  formatDisplayDomain,
   getTelegramContactInfo,
   hasDirectMessengerContact,
   isWhatsAppUrl,
@@ -217,7 +218,7 @@ export function RfqModal({
           <div>
             <h2 className="text-base font-bold text-[var(--text)]">Запрос КП (RFQ)</h2>
             <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-              {supplier.company_name} · {supplier.domain}
+              {supplier.company_name} · {formatDisplayDomain(supplier.domain)}
             </p>
           </div>
           <button
@@ -569,7 +570,7 @@ export function RfqModal({
                     rel="noreferrer"
                     className="font-semibold text-[var(--c-link)] hover:underline"
                   >
-                    Открыть сайт ({supplier.domain})
+                    Открыть сайт ({formatDisplayDomain(supplier.domain)})
                   </a>
                 )}
               </div>

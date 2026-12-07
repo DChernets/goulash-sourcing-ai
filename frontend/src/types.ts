@@ -17,12 +17,22 @@ export interface ReviewSource {
   url: string;
 }
 
+export interface ReviewSnippet {
+  platform: string;
+  author: string | null;
+  date: string | null;
+  rating: number | null;
+  quote: string;
+  url: string | null;
+}
+
 export interface SupplierReputation {
   sentiment: ReviewSentiment;
   rating_estimate: number | null;
   summary: string;
   pros: string[];
   cons: string[];
+  snippets?: ReviewSnippet[];
   sources: ReviewSource[];
   checked_at: string;
 }

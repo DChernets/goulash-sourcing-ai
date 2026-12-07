@@ -15,8 +15,9 @@ from backend.config import Settings
 from backend.enrichment.dadata import DaDataEnricher
 from backend.main import create_app
 from backend.pipeline.decision import DecisionServiceUnavailableError, call_genai_with_retry
-from backend.pipeline.reviews import fetch_supplier_reputation
+from backend.pipeline.reviews import fetch_supplier_reputation, unwrap_review_url
 from backend.pipeline.scorer import score_supplier
+from backend.pipeline.validators import localize_ru_address
 from backend.schemas import ReviewSource, SupplierCard, SupplierReputation
 
 
@@ -129,7 +130,9 @@ async def test_fetch_supplier_reputation_grounded_and_not_found() -> None:
     grounded_resp = SimpleNamespace(
         text=(
             '{"sentiment": "positive", "rating_estimate": 4.7, '
-            '"summary": "Стабильные поставки HoReCa.", "pros": ["быстрая отгрузка"], "cons": []}'
+            '"summary": "Стабильные поставки HoReCa.", "pros": ["быстрая отгрузка"], "cons": [], '
+            '"snippets": [{"platform": "Отзовик", "author": "Иван П.", "date": "2026", '
+            '"rating": 5, "quote": "Привезли охлаждённый лосось за 4 часа, накладные в ЭДО."}]}'
         ),
         candidates=[
             SimpleNamespace(
@@ -161,6 +164,9 @@ async def test_fetch_supplier_reputation_grounded_and_not_found() -> None:
     assert rep.sentiment == "positive"
     assert rep.rating_estimate == 4.7
     assert [s.url for s in rep.sources] == ["https://otzovik.com/gfc"]
+    assert len(rep.snippets) == 1
+    assert rep.snippets[0].url == "https://otzovik.com/gfc"
+    assert "лосось" in rep.snippets[0].quote
 
     # Without external grounding chunks -> strictly not_found
     empty_resp = SimpleNamespace(
@@ -177,6 +183,30 @@ async def test_fetch_supplier_reputation_grounded_and_not_found() -> None:
             city="Москва",
         )
     assert rep_empty.sentiment == "not_found"
+
+
+def test_localize_ru_address_and_unwrap_review_url() -> None:
+    import re
+
+    loc = localize_ru_address(
+        "Chusovskoy Trakt, 5, Yekaterinburg, Sverdlovsk Oblast, Russia, 620043"
+    )
+    assert loc is not None
+    assert "Чусовской тракт" in loc
+    assert "Екатеринбург" in loc
+    assert "Свердловская обл." in loc
+    assert not re.search(r"[A-Za-z]", loc)
+
+    loc2 = localize_ru_address("Otkrytoye Shosse, 13c1, Moscow, Russia, 107143")
+    assert loc2 == "Открытое шоссе, 13с1, Москва, Россия, 107143"
+
+    raw_2gis = (
+        "https://2gis.ru/museum?return_url="
+        "https%3A%2F%2F2gis.ru%2Fekaterinburg%2Ffirm%2F70000001082411999%2Ftab%2Freviews"
+    )
+    assert unwrap_review_url(raw_2gis) == (
+        "https://2gis.ru/ekaterinburg/firm/70000001082411999/tab/reviews"
+    )
 
 
 @pytest.mark.asyncio

@@ -6,6 +6,7 @@ import {
   DADATA_STATUS_LABELS,
   SUPPLIER_TYPE_LABELS,
   formatAgeYears,
+  formatDisplayDomain,
   getMessengerHref,
   messengerLabel,
   sortMessengersByReachability,
@@ -183,7 +184,9 @@ export function CompareModal({
                             </span>
                           ) : null}
                         </div>
-                        <div className="mt-0.5 font-normal text-[var(--text-muted)]">{s.domain}</div>
+                        <div className="mt-0.5 font-normal text-[var(--text-muted)]">
+                          {formatDisplayDomain(s.domain)}
+                        </div>
                       </th>
                     );
                   })}

@@ -389,6 +389,149 @@ def _merge_card(primary: SupplierCard, duplicate: SupplierCard) -> SupplierCard:
     return primary
 
 
+_RU_ADDRESS_TOKENS: tuple[tuple[str, str], ...] = (
+    ("Sverdlovsk Oblast", "Свердловская обл."),
+    ("Moscow Oblast", "Московская обл."),
+    ("Leningrad Oblast", "Ленинградская обл."),
+    ("Republic of Tatarstan", "Респ. Татарстан"),
+    ("Krasnodar Krai", "Краснодарский край"),
+    ("Novosibirsk Oblast", "Новосибирская обл."),
+    ("Nizhny Novgorod Oblast", "Нижегородская обл."),
+    ("Chelyabinsk Oblast", "Челябинская обл."),
+    ("Samara Oblast", "Самарская обл."),
+    ("Rostov Oblast", "Ростовская обл."),
+    ("Voronezh Oblast", "Воронежская обл."),
+    ("Saint Petersburg", "Санкт-Петербург"),
+    ("Saint-Petersburg", "Санкт-Петербург"),
+    ("Nizhny Novgorod", "Нижний Новгород"),
+    ("Rostov-on-Don", "Ростов-на-Дону"),
+    ("St Petersburg", "Санкт-Петербург"),
+    ("Yekaterinburg", "Екатеринбург"),
+    ("Ekaterinburg", "Екатеринбург"),
+    ("Novosibirsk", "Новосибирск"),
+    ("Chelyabinsk", "Челябинск"),
+    ("Krasnodar", "Краснодар"),
+    ("Tatarstan", "Татарстан"),
+    ("Volgograd", "Волгоград"),
+    ("Voronezh", "Воронеж"),
+    ("Moscow", "Москва"),
+    ("Russia", "Россия"),
+    ("Samara", "Самара"),
+    ("Kazan", "Казань"),
+    ("Perm", "Пермь"),
+    ("Ufa", "Уфа"),
+    ("Oblast", "обл."),
+    ("Krai", "край"),
+    ("Naberezhnaya", "наб."),
+    ("Ploshchad", "пл."),
+    ("Pereulok", "пер."),
+    ("Building", "стр."),
+    ("Prospekt", "пр-т"),
+    ("Prospect", "пр-т"),
+    ("Proyezd", "проезд"),
+    ("Proezd", "проезд"),
+    ("Bulvar", "б-р"),
+    ("Shosse", "шоссе"),
+    ("Ulitsa", "ул."),
+    ("Street", "ул."),
+    ("Korpus", "корп."),
+    ("Office", "офис"),
+    ("Trakt", "тракт"),
+    ("Bldg", "стр."),
+    ("Ave", "пр-т"),
+    ("St", "ул."),
+)
+
+_LATIN_DIGRAPHS: tuple[tuple[str, str], ...] = (
+    ("shch", "щ"),
+    ("oye", "ое"),
+    ("aye", "ае"),
+    ("eye", "ее"),
+    ("zh", "ж"),
+    ("ch", "ч"),
+    ("sh", "ш"),
+    ("kh", "х"),
+    ("ts", "ц"),
+    ("yu", "ю"),
+    ("ya", "я"),
+    ("yo", "ё"),
+    ("ye", "е"),
+    ("oy", "ой"),
+    ("ay", "ай"),
+    ("ey", "ей"),
+    ("iy", "ий"),
+    ("yy", "ый"),
+)
+
+_LATIN_SINGLE: dict[str, str] = {
+    "a": "а",
+    "b": "б",
+    "c": "к",
+    "d": "д",
+    "e": "е",
+    "f": "ф",
+    "g": "г",
+    "h": "х",
+    "i": "и",
+    "j": "й",
+    "k": "к",
+    "l": "л",
+    "m": "м",
+    "n": "н",
+    "o": "о",
+    "p": "п",
+    "q": "к",
+    "r": "р",
+    "s": "с",
+    "t": "т",
+    "u": "у",
+    "v": "в",
+    "w": "в",
+    "x": "кс",
+    "y": "ы",
+    "z": "з",
+}
+
+
+def _translit_latin_word(match: re.Match[str]) -> str:
+    word = match.group(0)
+    out: list[str] = []
+    i = 0
+    low = word.lower()
+    while i < len(word):
+        matched = False
+        for dig, cyr in _LATIN_DIGRAPHS:
+            if low.startswith(dig, i):
+                out.append(cyr.capitalize() if word[i].isupper() else cyr)
+                i += len(dig)
+                matched = True
+                break
+        if matched:
+            continue
+        ch_cyr = _LATIN_SINGLE.get(low[i], low[i])
+        out.append(ch_cyr.upper() if word[i].isupper() else ch_cyr)
+        i += 1
+    return "".join(out)
+
+
+def localize_ru_address(address: str | None) -> str | None:
+    """Convert English/transliterated Russian Maps addresses into clean Cyrillic."""
+    if not address or not address.strip():
+        return address
+    cleaned = address.strip()
+    if not re.search(r"[A-Za-z]", cleaned):
+        return cleaned
+
+    for en_tok, ru_tok in _RU_ADDRESS_TOKENS:
+        cleaned = re.sub(rf"\b{re.escape(en_tok)}\b\.?", ru_tok, cleaned, flags=re.IGNORECASE)
+
+    cleaned = re.sub(r"(?<=\d)c(?=\d)", "с", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"(?<=\d)k(?=\d)", "к", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"[A-Za-z]+", _translit_latin_word, cleaned)
+    cleaned = re.sub(r"\.\.+", ".", cleaned)
+    return re.sub(r"\s{2,}", " ", cleaned).strip()
+
+
 def deduplicate_cards(cards: list[SupplierCard]) -> list[SupplierCard]:
     """Deduplicate supplier cards by canonical domain, validated INN, or shared canonical phone."""
     ordered = sorted(cards, key=lambda c: c.score, reverse=True)

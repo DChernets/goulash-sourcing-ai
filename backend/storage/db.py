@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -12,6 +13,8 @@ from typing import Any
 
 import aiosqlite
 
+from backend.pipeline.reviews import human_review_source_title, unwrap_review_url
+from backend.pipeline.validators import localize_ru_address
 from backend.schemas import (
     CompareResponse,
     SearchDetailResponse,
@@ -577,6 +580,26 @@ class Database:
         card.status = row["status"]
         card.notes = row["notes"]
         card.is_stale = compute_is_stale(card.scraped_at, self.stale_after_days)
+        if card.address:
+            if (
+                card.dadata
+                and card.dadata.address
+                and re.search(r"[A-Za-z]", card.address)
+                and any(
+                    m in card.dadata.address.lower()
+                    for m in ("ул", "пр-т", "просп", "тракт", "пер ", "ш ", "д.")
+                )
+            ):
+                card.address = card.dadata.address
+            else:
+                card.address = localize_ru_address(card.address)
+        if card.reputation:
+            for src in card.reputation.sources:
+                src.url = unwrap_review_url(src.url)
+                src.title = human_review_source_title(src.url, src.title)
+            for sn in card.reputation.snippets:
+                if sn.url:
+                    sn.url = unwrap_review_url(sn.url)
         return card
 
     async def save_supplier(self, card: SupplierCard) -> None:

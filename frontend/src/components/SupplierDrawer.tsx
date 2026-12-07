@@ -21,12 +21,14 @@ import {
   STATUS_LABELS,
   SUPPLIER_TYPE_LABELS,
   formatAgeYears,
+  formatDisplayUrl,
   formatRuDate,
   getMessengerHref,
   getTelegramContactInfo,
   messengerLabel,
   sortMessengersByReachability,
   telHref,
+  unwrapExternalUrl,
 } from "../utils";
 
 interface SupplierDrawerProps {
@@ -114,7 +116,7 @@ export function SupplierDrawer({
                 rel="noreferrer"
                 className="inline-flex items-center gap-1 text-[var(--c-link)] hover:underline"
               >
-                <span className="break-all">{supplier.source_url}</span>
+                <span className="break-all">{formatDisplayUrl(supplier.source_url)}</span>
                 <ExternalLink className="h-3 w-3 shrink-0" />
               </a>
               {supplier.maps_url && supplier.maps_url !== supplier.source_url ? (
@@ -455,22 +457,74 @@ export function SupplierDrawer({
                   </ul>
                 ) : null}
 
+                {(supplier.reputation.snippets || []).length > 0 ? (
+                  <div className="space-y-1.5 border-t border-[var(--card-border)] pt-2">
+                    <div className="text-[11px] font-medium text-[var(--text-dim)]">
+                      Примеры отзывов:
+                    </div>
+                    {(supplier.reputation.snippets || []).map((sn, idx) => (
+                      <div
+                        key={`${sn.platform}-${idx}`}
+                        className="rounded-lg border border-[var(--card-border)] bg-[var(--card-bg)] p-2.5 text-xs"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-dim)]">
+                          <span className="font-semibold text-[var(--text)]">
+                            {sn.platform}
+                            {sn.author ? ` · ${sn.author}` : ""}
+                            {sn.date ? ` · ${sn.date}` : ""}
+                          </span>
+                          <div className="flex items-center gap-2">
+                            {sn.rating ? (
+                              <span className="mono-nums font-bold text-[var(--c-amber)]">
+                                ★ {sn.rating.toFixed(1)}
+                              </span>
+                            ) : null}
+                            {sn.url ? (
+                              <a
+                                href={unwrapExternalUrl(sn.url)}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-0.5 font-medium text-[var(--c-link)] hover:underline"
+                              >
+                                <span>Открыть</span>
+                                <ExternalLink className="h-2.5 w-2.5" />
+                              </a>
+                            ) : null}
+                          </div>
+                        </div>
+                        <p className="mt-1 italic leading-relaxed text-[var(--text-muted)]">
+                          "{sn.quote}"
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+
                 {supplier.reputation.sources.length > 0 ? (
                   <div className="space-y-1 border-t border-[var(--card-border)] pt-2">
                     <div className="text-[11px] font-medium text-[var(--text-dim)]">Источники:</div>
                     <div className="flex flex-wrap gap-2">
-                      {supplier.reputation.sources.map((src) => (
-                        <a
-                          key={src.url}
-                          href={src.url}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-1 rounded border border-[var(--card-border)] bg-[var(--card-bg)] px-2 py-0.5 text-[11px] font-medium text-[var(--c-link)] hover:underline"
-                        >
-                          <span className="max-w-[200px] truncate">{src.title}</span>
-                          <ExternalLink className="h-2.5 w-2.5 shrink-0" />
-                        </a>
-                      ))}
+                      {supplier.reputation.sources.map((src) => {
+                        const cleanUrl = unwrapExternalUrl(src.url);
+                        const label =
+                          src.title === "2gis.ru"
+                            ? "Отзывы в 2ГИС"
+                            : src.title === "yandex.ru"
+                              ? "Отзывы на Яндекс Картах"
+                              : src.title;
+                        return (
+                          <a
+                            key={cleanUrl}
+                            href={cleanUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 rounded border border-[var(--card-border)] bg-[var(--card-bg)] px-2 py-0.5 text-[11px] font-medium text-[var(--c-link)] hover:underline"
+                          >
+                            <span className="max-w-[220px] truncate">{label}</span>
+                            <ExternalLink className="h-2.5 w-2.5 shrink-0" />
+                          </a>
+                        );
+                      })}
                     </div>
                   </div>
                 ) : null}
@@ -556,7 +610,7 @@ export function SupplierDrawer({
                       rel="noreferrer"
                       className="mt-1 inline-flex items-center gap-1 break-all text-[11px] text-[var(--c-link)] hover:underline"
                     >
-                      <span>{eq.source_url}</span>
+                      <span>{formatDisplayUrl(eq.source_url)}</span>
                       <ExternalLink className="h-2.5 w-2.5 shrink-0" />
                     </a>
                   </div>
