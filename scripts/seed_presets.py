@@ -1,0 +1,120 @@
+"""Seed 3 real live-verified HoReCa preset searches into SQLite."""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import sys
+from pathlib import Path
+
+from google import genai
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from backend.config import Settings  # noqa: E402
+from backend.enrichment.dadata import DaDataEnricher  # noqa: E402
+from backend.pipeline.orchestrator import ProgressBus, SearchOrchestrator  # noqa: E402
+from backend.storage.db import Database  # noqa: E402
+
+PRESETS = [
+    {
+        "category": "сыр моцарелла для пиццы оптом",
+        "city": "Екатеринбург",
+        "requirements": ["Меркурий", "доставка"],
+    },
+    {
+        "category": "упаковка для суши и роллов оптом",
+        "city": "Москва",
+        "requirements": ["доставка"],
+    },
+    {
+        "category": "лосось охлажденный оптом для ресторанов",
+        "city": "Казань",
+        "requirements": ["Меркурий"],
+    },
+]
+
+
+async def seed(reset: bool) -> None:
+    cfg = Settings()
+    if not cfg.gemini_api_key.strip():
+        print("ERROR: GEMINI_API_KEY is missing in .env", file=sys.stderr)
+        sys.exit(1)
+
+    db_path = cfg.resolved_db_path()
+    if reset:
+        for suffix in ("", "-wal", "-shm"):
+            p = Path(f"{db_path}{suffix}")
+            if p.exists():
+                p.unlink()
+
+    db = Database(db_path, stale_after_days=cfg.stale_after_days)
+    await db.init_db()
+
+    existing = await db.list_searches(limit=100)
+    existing_keys = {(s.category.lower(), s.city.lower()) for s in existing}
+
+    bus = ProgressBus()
+    client = genai.Client(api_key=cfg.gemini_api_key)
+    enricher = DaDataEnricher(api_key=cfg.dadata_api_key)
+    orchestrator = SearchOrchestrator(
+        settings=cfg,
+        db=db,
+        progress_bus=bus,
+        genai_client=client,
+        dadata_enricher=enricher,
+    )
+
+    print(f"Seeding presets into {db_path} (DaData enabled: {enricher.enabled})")
+    for preset in PRESETS:
+        key = (preset["category"].lower(), preset["city"].lower())
+        if not reset and key in existing_keys:
+            print(f"SKIP existing: {preset['category']} ({preset['city']})")
+            continue
+
+        sid = await db.create_search(
+            category=preset["category"],
+            city=preset["city"],
+            requirements=preset["requirements"],
+            sources=["web"],
+            is_preset=True,
+        )
+        await orchestrator.run_search(
+            search_id=sid,
+            category=preset["category"],
+            city=preset["city"],
+            requirements=preset["requirements"],
+            sources=["web"],
+        )
+        detail = await db.get_search(sid)
+        assert detail is not None
+        ok_cards = [c for c in detail.suppliers if c.fetch_status == "ok"]
+        dd_cnt = sum(1 for c in ok_cards if c.dadata is not None)
+        top_score = ok_cards[0].score if ok_cards else 0
+        dur = detail.stats.get("duration_sec", "?")
+        print(
+            f"PRESET [{sid}] {preset['category']} ({preset['city']}): "
+            f"ok={len(ok_cards)}, dadata={dd_cnt}, top_score={top_score}, duration={dur}s"
+        )
+        if len(ok_cards) < 3:
+            print(
+                f"WARNING: Preset {preset['category']} yielded only {len(ok_cards)} ok suppliers",
+                file=sys.stderr,
+            )
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Seed preset HoReCa supplier searches.")
+    parser.add_argument(
+        "--reset",
+        action="store_true",
+        help="Remove existing SQLite database before seeding fresh presets.",
+    )
+    args = parser.parse_args()
+    asyncio.run(seed(reset=args.reset))
+
+
+if __name__ == "__main__":
+    main()

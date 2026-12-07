@@ -1,0 +1,95 @@
+"""Unit tests for deterministic 0-100 supplier scoring."""
+
+from __future__ import annotations
+
+from backend.pipeline.scorer import score_supplier
+from backend.schemas import DaDataProfile
+
+
+def test_full_score_reaches_100() -> None:
+    profile = DaDataProfile(
+        inn="7707449675",
+        short_name='ООО "ПАКСТАР МАРКЕТ"',
+        status="ACTIVE",
+        age_years=5.2,
+        address="г Москва, ул Примерная, д 1",
+        match_method="inn_exact",
+    )
+    bd = score_supplier(
+        supplier_type="manufacturer",
+        target_city="Москва",
+        city_or_regions=["Московская область"],
+        phones=["+7 (495) 111-22-33"],
+        emails=["sales@pakstar.ru"],
+        messengers=["https://t.me/pakstar"],
+        delivery_terms="Бесплатно от 5000 руб",
+        min_order="от 3000 руб",
+        price_info="от 15 ₽/шт",
+        certificates_and_compliance=["ХАССП", "ЭДО"],
+        dadata=profile,
+        requirements=["ЭДО"],
+    )
+    assert bd.total == 100
+    assert bd.risk_flags == []
+
+
+def test_liquidating_entity_gets_penalty_and_flag() -> None:
+    profile = DaDataProfile(
+        inn="7707449675",
+        status="LIQUIDATING",
+        age_years=6.0,
+        match_method="inn_exact",
+    )
+    bd = score_supplier(
+        supplier_type="wholesaler",
+        target_city="Казань",
+        city_or_regions=["Казани"],
+        phones=["+7 (843) 200-00-00"],
+        emails=[],
+        messengers=[],
+        delivery_terms="По Казани",
+        min_order=None,
+        price_info=None,
+        certificates_and_compliance=[],
+        dadata=profile,
+    )
+    # 20 (type) + 15 (region) + 10 (phone) + 10 (delivery) + 4 (age>=3) - 40 (penalty) = 19
+    assert bd.total == 19
+    assert any("ликвидации" in f for f in bd.risk_flags)
+
+
+def test_missing_requirement_adds_risk_flag() -> None:
+    bd = score_supplier(
+        supplier_type="distributor",
+        target_city="Екатеринбург",
+        city_or_regions=["Екатеринбурга"],
+        phones=[],
+        emails=[],
+        messengers=[],
+        delivery_terms=None,
+        min_order=None,
+        price_info=None,
+        certificates_and_compliance=["ГОСТ"],
+        dadata=None,
+        requirements=["Меркурий"],
+    )
+    assert any("Нет прямых контактов" in f for f in bd.risk_flags)
+    assert any("Меркурий" in f for f in bd.risk_flags)
+
+
+def test_semantic_requirements_delivery_and_moq() -> None:
+    bd = score_supplier(
+        supplier_type="manufacturer",
+        target_city="Москва",
+        city_or_regions=["Москва"],
+        phones=["+7 (495) 100-00-00"],
+        emails=[],
+        messengers=[],
+        delivery_terms="Курьером на следующий рабочий день при заказе до 15:00",
+        min_order="от 1 коробки",
+        price_info=None,
+        certificates_and_compliance=[],
+        dadata=None,
+        requirements=["доставка", "мелкий опт"],
+    )
+    assert bd.risk_flags == []

@@ -1,0 +1,180 @@
+"""API and SQLite repository tests using an isolated temporary database."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from pathlib import Path
+from unittest.mock import AsyncMock, patch
+
+import httpx
+import pytest
+
+from backend.config import Settings
+from backend.main import create_app
+from backend.pipeline.scorer import score_supplier
+from backend.schemas import CompareResponse, RfqResponse, SupplierCard, SupplierCompareNote
+
+
+async def _seed_sample_search(app) -> tuple[str, list[str]]:
+    db = app.state.db
+    sid = await db.create_search(
+        category="сыр моцарелла оптом",
+        city="Екатеринбург",
+        requirements=["Меркурий"],
+        sources=["web"],
+    )
+    await db.update_search_status(sid, "completed", stats={"relevant_saved": 2})
+
+    bd1 = score_supplier(
+        "manufacturer",
+        "Екатеринбург",
+        ["Екатеринбург"],
+        ["+7 (343) 200-00-01"],
+        ["sales@cheese1.ru"],
+        [],
+        "Доставка по Екатеринбургу",
+        "от 20 кг",
+        "490 ₽/кг",
+        ["Меркурий"],
+        None,
+    )
+    bd2 = score_supplier(
+        "wholesaler",
+        "Екатеринбург",
+        ["Екатеринбург"],
+        ["+7 (343) 200-00-02"],
+        [],
+        [],
+        None,
+        None,
+        None,
+        [],
+        None,
+    )
+    now = datetime.now(UTC)
+    c1 = SupplierCard(
+        id="sup1",
+        search_id=sid,
+        source_type="web",
+        source_label="Web",
+        source_url="https://cheese1.ru",
+        domain="cheese1.ru",
+        company_name="УралСыр",
+        supplier_type="manufacturer",
+        city_or_regions=["Екатеринбург"],
+        phones=["+7 (343) 200-00-01"],
+        emails=["sales@cheese1.ru"],
+        delivery_terms="Доставка по Екатеринбургу",
+        min_order="от 20 кг",
+        price_info="490 ₽/кг",
+        certificates_and_compliance=["Меркурий"],
+        score=bd1.total,
+        score_breakdown=bd1,
+        scraped_at=now,
+    )
+    c2 = SupplierCard(
+        id="sup2",
+        search_id=sid,
+        source_type="web",
+        source_label="Web",
+        source_url="https://cheese2.ru",
+        domain="cheese2.ru",
+        company_name="СырОпт",
+        supplier_type="wholesaler",
+        city_or_regions=["Екатеринбург"],
+        phones=["+7 (343) 200-00-02"],
+        score=bd2.total,
+        score_breakdown=bd2,
+        scraped_at=now,
+    )
+    await db.save_supplier(c1)
+    await db.save_supplier(c2)
+    return sid, ["sup1", "sup2"]
+
+
+@pytest.mark.asyncio
+async def test_api_lifecycle_and_exports(tmp_path: Path) -> None:
+    db_file = tmp_path / "test_goulash.db"
+    cfg = Settings(
+        database_path=str(db_file),
+        gemini_api_key="test-key",
+        dadata_api_key="",
+        frontend_dist_dir=str(tmp_path / "missing_dist"),
+    )
+    app = create_app(settings=cfg)
+    await app.state.db.init_db()
+
+    sid, sup_ids = await _seed_sample_search(app)
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        r_health = await client.get("/healthz")
+        assert r_health.status_code == 200
+        assert r_health.json()["status"] == "ok"
+
+        r_list = await client.get("/api/searches")
+        assert r_list.status_code == 200
+        assert len(r_list.json()) == 1
+        assert r_list.json()[0]["suppliers_count"] == 2
+
+        r_detail = await client.get(f"/api/searches/{sid}")
+        assert r_detail.status_code == 200
+        assert r_detail.json()["suppliers"][0]["id"] == "sup1"
+
+        r_patch = await client.patch(
+            "/api/suppliers/sup2",
+            json={"status": "shortlist", "notes": "Позвонить завтра"},
+        )
+        assert r_patch.status_code == 200
+        assert r_patch.json()["status"] == "shortlist"
+        assert r_patch.json()["notes"] == "Позвонить завтра"
+
+        r_csv = await client.get(f"/api/searches/{sid}/export.csv")
+        assert r_csv.status_code == 200
+        text_csv = r_csv.content.decode("utf-8-sig")
+        assert "УралСыр" in text_csv
+        assert "Позвонить завтра" in text_csv
+
+        r_stream = await client.get(f"/api/searches/{sid}/stream")
+        assert r_stream.status_code == 200
+        assert "event: complete" in r_stream.text
+
+        # Validation error: < 2 suppliers
+        r_bad_cmp = await client.post("/api/compare", json={"supplier_ids": ["sup1"]})
+        assert r_bad_cmp.status_code == 422
+
+        fake_cmp = CompareResponse(
+            id="cmp1",
+            search_id=sid,
+            supplier_ids=sup_ids,
+            recommended_supplier_id="sup1",
+            recommendation_headline="Начать с УралСыр",
+            recommendation_reasoning="Есть цена, MOQ и Меркурий.",
+            per_supplier_notes=[
+                SupplierCompareNote(
+                    supplier_id="sup1",
+                    company_name="УралСыр",
+                    strengths=["Цена и Меркурий"],
+                    gaps=[],
+                    best_for="Быстрый старт",
+                )
+            ],
+            checklist_before_order=["Запросить сертификаты"],
+            created_at=datetime.now(UTC),
+        )
+        with patch("backend.api.routes.compare_suppliers", new=AsyncMock(return_value=fake_cmp)):
+            r_cmp = await client.post("/api/compare", json={"supplier_ids": sup_ids})
+            assert r_cmp.status_code == 200
+            assert r_cmp.json()["recommended_supplier_id"] == "sup1"
+
+        fake_rfq = RfqResponse(
+            supplier_id="sup2",
+            channel="telegram",
+            subject=None,
+            message="Добрый день! Подскажите прайс и MOQ по моцарелле.",
+            missing_fields=["актуальный прайс-лист с ценами для HoReCa"],
+        )
+        with patch("backend.api.routes.generate_rfq", new=AsyncMock(return_value=fake_rfq)):
+            r_rfq = await client.post("/api/suppliers/sup2/rfq", json={"channel": "telegram"})
+            assert r_rfq.status_code == 200
+            assert "прайс" in r_rfq.json()["message"]

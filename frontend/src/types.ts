@@ -1,0 +1,167 @@
+export type SupplierType =
+  | "manufacturer"
+  | "distributor"
+  | "wholesaler"
+  | "b2b_catalog"
+  | "retail"
+  | "other";
+
+export type SupplierStatus = "new" | "rfq_sent" | "shortlist" | "rejected";
+export type SourceType = "web" | "sensor";
+export type SearchStatus = "pending" | "running" | "completed" | "failed";
+
+export interface HealthResponse {
+  status: string;
+  dadata_configured: boolean;
+  gemini_configured: boolean;
+  models: {
+    discovery: string;
+    extract: string;
+    decision: string;
+  };
+}
+
+export interface EvidenceQuote {
+  field: string;
+  quote: string;
+  source_url: string;
+  verified: boolean;
+}
+
+export interface DaDataProfile {
+  inn: string;
+  ogrn: string | null;
+  kpp: string | null;
+  short_name: string | null;
+  full_name: string | null;
+  status: string | null;
+  registration_date: string | null;
+  age_years: number | null;
+  okved: string | null;
+  okved_name: string | null;
+  address: string | null;
+  management_name: string | null;
+  management_post: string | null;
+  match_method: string;
+}
+
+export interface ScoreComponent {
+  key: string;
+  label: string;
+  points: number;
+  max_points: number;
+  reason: string;
+}
+
+export interface ScoreBreakdown {
+  total: number;
+  components: ScoreComponent[];
+  risk_flags: string[];
+}
+
+export interface SupplierCard {
+  id: string;
+  search_id: string;
+  source_type: SourceType;
+  source_label: string;
+  source_url: string;
+  domain: string;
+  company_name: string;
+  legal_name: string | null;
+  inn: string | null;
+  supplier_type: SupplierType;
+  city_or_regions: string[];
+  phones: string[];
+  emails: string[];
+  messengers: string[];
+  min_order: string | null;
+  price_info: string | null;
+  delivery_terms: string | null;
+  certificates_and_compliance: string[];
+  product_assortment_summary: string;
+  evidence_quotes: EvidenceQuote[];
+  dadata: DaDataProfile | null;
+  score: number;
+  score_breakdown: ScoreBreakdown;
+  status: SupplierStatus;
+  notes: string;
+  scraped_at: string;
+  is_stale: boolean;
+  fetch_status: string;
+  subpages_crawled: number;
+}
+
+export interface SupplierCompareNote {
+  supplier_id: string;
+  company_name: string;
+  strengths: string[];
+  gaps: string[];
+  best_for: string;
+}
+
+export interface CompareResponse {
+  id: string;
+  search_id: string;
+  supplier_ids: string[];
+  recommended_supplier_id: string;
+  recommendation_headline: string;
+  recommendation_reasoning: string;
+  per_supplier_notes: SupplierCompareNote[];
+  checklist_before_order: string[];
+  created_at: string;
+}
+
+export interface SearchSummary {
+  id: string;
+  category: string;
+  city: string;
+  requirements: string[];
+  sources: SourceType[];
+  status: SearchStatus;
+  error_message: string | null;
+  stats: Record<string, unknown>;
+  suppliers_count: number;
+  top_score: number | null;
+  is_preset: boolean;
+  created_at: string;
+  completed_at: string | null;
+}
+
+export interface SearchDetail {
+  id: string;
+  category: string;
+  city: string;
+  requirements: string[];
+  sources: SourceType[];
+  status: SearchStatus;
+  error_message: string | null;
+  stats: Record<string, unknown>;
+  is_preset: boolean;
+  created_at: string;
+  completed_at: string | null;
+  suppliers: SupplierCard[];
+  comparisons: CompareResponse[];
+}
+
+export interface ProgressEvent {
+  event:
+    | "discovery_started"
+    | "discovery_done"
+    | "site_progress"
+    | "supplier_ready"
+    | "dadata_done"
+    | "complete"
+    | "error";
+  search_id: string;
+  message: string;
+  data: Record<string, unknown>;
+  timestamp: string;
+}
+
+export interface RfqResponse {
+  supplier_id: string;
+  channel: "telegram" | "email";
+  subject: string | null;
+  message: string;
+  missing_fields: string[];
+}

@@ -1,0 +1,191 @@
+"""Deterministic 0-100 supplier scoring with transparent per-component reasons."""
+
+from __future__ import annotations
+
+from backend.schemas import DaDataProfile, ScoreBreakdown, ScoreComponent, SupplierType
+
+TYPE_POINTS: dict[SupplierType, tuple[int, str]] = {
+    "manufacturer": (20, "Производитель"),
+    "distributor": (20, "Дистрибьютор"),
+    "wholesaler": (20, "Оптовый поставщик"),
+    "b2b_catalog": (10, "B2B-каталог / маркетплейс"),
+    "other": (5, "Прочий B2B-источник"),
+    "retail": (0, "Розничный источник"),
+}
+
+RISK_STATUSES = {"LIQUIDATING", "LIQUIDATED", "BANKRUPT"}
+
+
+def _city_stem(city: str) -> str:
+    cleaned = city.strip().lower().replace("ё", "е")
+    if len(cleaned) >= 5 and cleaned[-1] in "аяьи":
+        return cleaned[:-1]
+    return cleaned
+
+
+def _score_region(
+    target_city: str,
+    city_or_regions: list[str],
+    delivery_terms: str | None,
+    dadata: DaDataProfile | None,
+) -> ScoreComponent:
+    stem = _city_stem(target_city)
+    haystack = " ".join(
+        [
+            *city_or_regions,
+            delivery_terms or "",
+            (dadata.address or "") if dadata else "",
+        ]
+    ).lower().replace("ё", "е")
+
+    if stem and stem in haystack:
+        return ScoreComponent(
+            key="region_match",
+            label="Регион работы",
+            points=15,
+            max_points=15,
+            reason=f"Подтверждена работа / доставка по г. {target_city}",
+        )
+    if any(marker in haystack for marker in ("россия", "рф", "вся рф", "снг")) or city_or_regions:
+        return ScoreComponent(
+            key="region_match",
+            label="Регион работы",
+            points=8,
+            max_points=15,
+            reason="Указана федеральная доставка или другие регионы РФ",
+        )
+    return ScoreComponent(
+        key="region_match",
+        label="Регион работы",
+        points=0,
+        max_points=15,
+        reason="Регион работы явно не указан",
+    )
+
+
+def score_supplier(
+    supplier_type: SupplierType,
+    target_city: str,
+    city_or_regions: list[str],
+    phones: list[str],
+    emails: list[str],
+    messengers: list[str],
+    delivery_terms: str | None,
+    min_order: str | None,
+    price_info: str | None,
+    certificates_and_compliance: list[str],
+    dadata: DaDataProfile | None,
+    requirements: list[str] | None = None,
+    product_assortment_summary: str = "",
+) -> ScoreBreakdown:
+    """Compute transparent 0-100 deterministic score and risk flags for a supplier."""
+    components: list[ScoreComponent] = []
+    risk_flags: list[str] = []
+
+    type_pts, type_label = TYPE_POINTS.get(supplier_type, (5, "Прочий"))
+    components.append(
+        ScoreComponent(
+            key="relevance_and_type",
+            label="Профиль поставщика",
+            points=type_pts,
+            max_points=20,
+            reason=type_label,
+        )
+    )
+
+    components.append(_score_region(target_city, city_or_regions, delivery_terms, dadata))
+
+    contact_pts = (10 if phones else 0) + (5 if emails else 0) + (5 if messengers else 0)
+    contact_parts: list[str] = []
+    if phones:
+        contact_parts.append("телефон")
+    if emails:
+        contact_parts.append("email")
+    if messengers:
+        contact_parts.append("TG/WA")
+    components.append(
+        ScoreComponent(
+            key="contacts",
+            label="Контакты для связи",
+            points=contact_pts,
+            max_points=20,
+            reason=", ".join(contact_parts) if contact_parts else "Контакты не найдены",
+        )
+    )
+
+    terms_pts = (
+        (10 if delivery_terms else 0)
+        + (8 if min_order else 0)
+        + (7 if price_info else 0)
+    )
+    terms_parts: list[str] = []
+    if delivery_terms:
+        terms_parts.append("доставка")
+    if min_order:
+        terms_parts.append("MOQ")
+    if price_info:
+        terms_parts.append("цена/прайс")
+    components.append(
+        ScoreComponent(
+            key="commercial_terms",
+            label="Коммерческие условия",
+            points=terms_pts,
+            max_points=25,
+            reason=", ".join(terms_parts) if terms_parts else "Условия не раскрыты на сайте",
+        )
+    )
+
+    legal_pts = 0
+    legal_parts: list[str] = []
+    if dadata:
+        if dadata.status == "ACTIVE":
+            legal_pts += 8
+            legal_parts.append("ЕГРЮЛ: действующее")
+        if dadata.age_years is not None and dadata.age_years >= 3.0:
+            legal_pts += 4
+            legal_parts.append(f"на рынке {dadata.age_years} лет")
+        if dadata.status in RISK_STATUSES:
+            risk_flags.append("Юрлицо в стадии ликвидации или банкротства (ЕГРЮЛ)")
+    if certificates_and_compliance:
+        legal_pts += 8
+        legal_parts.append(f"документы ({len(certificates_and_compliance)})")
+
+    components.append(
+        ScoreComponent(
+            key="compliance_and_legal",
+            label="Надёжность и документы",
+            points=legal_pts,
+            max_points=20,
+            reason=", ".join(legal_parts) if legal_parts else "Нет данных ЕГРЮЛ и сертификатов",
+        )
+    )
+
+    if not phones and not emails and not messengers:
+        risk_flags.append("Нет прямых контактов на сайте")
+    if requirements:
+        joined_certs = " ".join(certificates_and_compliance)
+        joined_all = (
+            f"{joined_certs} {delivery_terms or ''} "
+            f"{min_order or ''} {product_assortment_summary}"
+        ).lower()
+        for req in requirements:
+            r_low = req.strip().lower()
+            if not r_low:
+                continue
+            if "достав" in r_low:
+                satisfied = bool(delivery_terms and delivery_terms.strip())
+            elif "мелкий опт" in r_low or "moq" in r_low:
+                satisfied = bool(min_order and min_order.strip())
+            elif "меркурий" in r_low:
+                satisfied = ("меркурий" in joined_all) or ("всд" in joined_all)
+            else:
+                satisfied = r_low in joined_all
+            if not satisfied:
+                risk_flags.append(f"Требование \"{req}\" не подтверждено на сайте")
+
+    raw_total = sum(c.points for c in components)
+    if dadata and dadata.status in RISK_STATUSES:
+        raw_total -= 40
+
+    total = max(0, min(100, raw_total))
+    return ScoreBreakdown(total=total, components=components, risk_flags=risk_flags)
