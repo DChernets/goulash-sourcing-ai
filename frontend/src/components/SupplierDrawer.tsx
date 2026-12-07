@@ -60,6 +60,15 @@ export function SupplierDrawer({
     setNotes(supplier?.notes ?? "");
   }, [supplier?.id, supplier?.notes]);
 
+  useEffect(() => {
+    if (!supplier) return undefined;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [supplier, onClose]);
+
   if (!supplier) return null;
 
   const copyText = async (val: string) => {
