@@ -593,6 +593,9 @@ class Database:
                 card.address = card.dadata.address
             else:
                 card.address = localize_ru_address(card.address)
+        if card.delivery_terms and card.delivery_terms.startswith("Склад / точка: "):
+            raw_point = card.delivery_terms.removeprefix("Склад / точка: ")
+            card.delivery_terms = f"Склад / точка: {localize_ru_address(raw_point) or raw_point}"
         if card.reputation:
             for src in card.reputation.sources:
                 src.url = unwrap_review_url(src.url)

@@ -72,7 +72,7 @@ def create_app(
 
     app = FastAPI(
         title="Goulash Supplier Sourcing API",
-        version="0.1.0",
+        version="1.0.0",
         description="AI discovery, verification, and decision support for HoReCa/food suppliers.",
         lifespan=lifespan,
     )

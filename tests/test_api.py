@@ -116,9 +116,17 @@ async def test_api_lifecycle_and_exports(tmp_path: Path) -> None:
         r_health = await client.get("/healthz")
         assert r_health.status_code == 200
         assert r_health.json()["status"] == "ok"
+        assert r_health.json()["version"] == "1.0.0"
         assert r_health.json()["maps_configured"] is True
         assert r_health.json()["sensor_configured"] is False
         assert r_health.json()["twogis_configured"] is False
+
+        r_openapi = await client.get("/openapi.json")
+        assert r_openapi.status_code == 200
+        openapi = r_openapi.json()
+        assert openapi["info"]["version"] == "1.0.0"
+        assert openapi["paths"]["/api/auth/login"]["post"]["tags"] == ["Auth"]
+        assert "LoginRequest" in openapi["components"]["schemas"]
 
         r_list = await client.get("/api/searches")
         assert r_list.status_code == 200

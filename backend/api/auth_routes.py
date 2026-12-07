@@ -7,8 +7,9 @@ import sqlite3
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from fastapi import APIRouter, Body, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
 
 from backend.auth import (
     DUMMY_HASH,
@@ -24,6 +25,95 @@ from backend.auth import (
 )
 
 auth_router = APIRouter()
+
+
+class AuthUserPublic(BaseModel):
+    """Public profile of an authenticated user."""
+
+    id: str
+    username: str
+    display_name: str
+    is_admin: bool
+    is_demo: bool
+
+
+class AdminUserItem(AuthUserPublic):
+    """User record returned in the admin directory."""
+
+    is_active: bool
+    created_at: str | None = None
+    searches_count: int = 0
+
+
+class AuthMeResponse(BaseModel):
+    """Current authentication session status."""
+
+    authenticated: bool
+    user: AuthUserPublic | None = None
+    demo_enabled: bool = True
+    min_password_len: int = MIN_PASSWORD_LEN
+
+
+class AuthSessionResponse(BaseModel):
+    """Session login/registration acknowledgement."""
+
+    ok: bool = True
+    user: AuthUserPublic
+
+
+class OkResponse(BaseModel):
+    """Generic boolean confirmation payload."""
+
+    ok: bool = True
+
+
+class LoginRequest(BaseModel):
+    """Credentials payload for user sign-in."""
+
+    username: str = ""
+    password: str = ""
+
+
+class RegisterRequest(BaseModel):
+    """Payload to register an isolated SaaS buyer account."""
+
+    username: str
+    password: str
+    display_name: str | None = None
+
+
+class AdminCreateUserRequest(BaseModel):
+    """Payload for administrator-provisioned buyer accounts."""
+
+    username: str
+    password: str
+    display_name: str | None = None
+
+
+class AdminUserActiveRequest(BaseModel):
+    """Toggle active status for a non-admin account."""
+
+    is_active: bool
+
+
+class AdminResetPasswordRequest(BaseModel):
+    """Reset password for an existing account."""
+
+    password: str
+
+
+class AdminUsersResponse(BaseModel):
+    """List of accounts and password policy metadata."""
+
+    users: list[AdminUserItem] = Field(default_factory=list)
+    min_password_len: int = MIN_PASSWORD_LEN
+
+
+class AdminCreateUserResponse(BaseModel):
+    """Created account payload returned to administrators."""
+
+    ok: bool = True
+    user: AdminUserItem
 
 
 def _user_public(user: dict[str, Any]) -> dict[str, Any]:
@@ -43,10 +133,7 @@ def _client_ip(request: Request) -> str:
     return request.client.host if request.client else ""
 
 
-def _extract_password(payload: dict[str, Any]) -> str:
-    raw_pw = payload.get("password")
-    if not isinstance(raw_pw, str):
-        raise HTTPException(status_code=422, detail="Пароль должен быть строкой")
+def _validate_pw_or_422(raw_pw: str) -> str:
     try:
         return validate_password(raw_pw)
     except ValueError as err:
@@ -82,25 +169,25 @@ async def _issue_session_response(
     return resp
 
 
-@auth_router.get("/api/auth/me")
-async def auth_me(request: Request) -> dict[str, Any]:
+@auth_router.get("/api/auth/me", response_model=AuthMeResponse, tags=["Auth"])
+async def auth_me(request: Request) -> AuthMeResponse:
     """Return current authentication state without throwing 401 on anonymous boot."""
     user = getattr(request.state, "user", None)
-    return {
-        "authenticated": user is not None,
-        "user": _user_public(user) if user else None,
-        "demo_enabled": True,
-        "min_password_len": MIN_PASSWORD_LEN,
-    }
+    return AuthMeResponse(
+        authenticated=user is not None,
+        user=AuthUserPublic(**_user_public(user)) if user else None,
+        demo_enabled=True,
+        min_password_len=MIN_PASSWORD_LEN,
+    )
 
 
-@auth_router.post("/api/auth/login")
-async def auth_login(request: Request, payload: dict[str, Any] = Body(...)) -> JSONResponse:
+@auth_router.post("/api/auth/login", response_model=AuthSessionResponse, tags=["Auth"])
+async def auth_login(request: Request, payload: LoginRequest) -> JSONResponse:
     """Authenticate an existing active account and set session cookie."""
     db = request.app.state.db
     throttle = request.app.state.throttle
-    raw_user = str(payload.get("username", "")).strip().lower()
-    password = str(payload.get("password", ""))
+    raw_user = payload.username.strip().lower()
+    password = payload.password
     ip = _client_ip(request)
     keys = (f"ip:{ip}", f"user:{raw_user}")
 
@@ -121,23 +208,22 @@ async def auth_login(request: Request, payload: dict[str, Any] = Body(...)) -> J
     return await _issue_session_response(request, user)
 
 
-@auth_router.post("/api/auth/register")
-async def auth_register(request: Request, payload: dict[str, Any] = Body(...)) -> JSONResponse:
+@auth_router.post(
+    "/api/auth/register",
+    status_code=201,
+    response_model=AuthSessionResponse,
+    tags=["Auth"],
+)
+async def auth_register(request: Request, payload: RegisterRequest) -> JSONResponse:
     """Register a new isolated user account and sign in immediately."""
     db = request.app.state.db
-    raw_user = payload.get("username")
-    if not isinstance(raw_user, str):
-        raise HTTPException(status_code=422, detail="Укажите логин")
     try:
-        username = normalize_username(raw_user)
+        username = normalize_username(payload.username)
     except ValueError as err:
         raise HTTPException(status_code=422, detail=str(err)) from err
 
-    password = _extract_password(payload)
-    raw_name = payload.get("display_name")
-    if raw_name is not None and not isinstance(raw_name, str):
-        raise HTTPException(status_code=422, detail="Некорректное имя профиля")
-    display_name = (raw_name or "").strip() or username
+    password = _validate_pw_or_422(payload.password)
+    display_name = (payload.display_name or "").strip() or username
     if len(display_name) > 64:
         raise HTTPException(status_code=422, detail="Имя профиля не длиннее 64 символов")
 
@@ -159,7 +245,7 @@ async def auth_register(request: Request, payload: dict[str, Any] = Body(...)) -
     return await _issue_session_response(request, user, status_code=201)
 
 
-@auth_router.post("/api/auth/demo")
+@auth_router.post("/api/auth/demo", response_model=AuthSessionResponse, tags=["Auth"])
 async def auth_demo(request: Request) -> JSONResponse:
     """Sign into the shared read-friendly demo account with pre-seeded HoReCa presets."""
     db = request.app.state.db
@@ -170,7 +256,7 @@ async def auth_demo(request: Request) -> JSONResponse:
     return await _issue_session_response(request, demo_user)
 
 
-@auth_router.post("/api/auth/logout")
+@auth_router.post("/api/auth/logout", response_model=OkResponse, tags=["Auth"])
 async def auth_logout(request: Request) -> JSONResponse:
     """Terminate current session and clear session cookie."""
     db = request.app.state.db
@@ -189,35 +275,35 @@ async def auth_logout(request: Request) -> JSONResponse:
     return resp
 
 
-@auth_router.get("/api/admin/users")
-async def admin_list_users(request: Request) -> dict[str, Any]:
+@auth_router.get("/api/admin/users", response_model=AdminUsersResponse, tags=["Admin"])
+async def admin_list_users(request: Request) -> AdminUsersResponse:
     """List all registered accounts and search counts (admin only)."""
     db = request.app.state.db
-    return {
-        "users": await db.list_users(),
-        "min_password_len": MIN_PASSWORD_LEN,
-    }
+    users = await db.list_users()
+    return AdminUsersResponse(
+        users=[AdminUserItem(**u) for u in users],
+        min_password_len=MIN_PASSWORD_LEN,
+    )
 
 
-@auth_router.post("/api/admin/users", status_code=201)
+@auth_router.post(
+    "/api/admin/users",
+    status_code=201,
+    response_model=AdminCreateUserResponse,
+    tags=["Admin"],
+)
 async def admin_create_user(
-    request: Request, payload: dict[str, Any] = Body(...)
-) -> dict[str, Any]:
+    request: Request, payload: AdminCreateUserRequest
+) -> AdminCreateUserResponse:
     """Create a user account from admin panel."""
     db = request.app.state.db
-    raw_user = payload.get("username")
-    if not isinstance(raw_user, str):
-        raise HTTPException(status_code=422, detail="Укажите логин")
     try:
-        username = normalize_username(raw_user)
+        username = normalize_username(payload.username)
     except ValueError as err:
         raise HTTPException(status_code=422, detail=str(err)) from err
 
-    password = _extract_password(payload)
-    raw_name = payload.get("display_name")
-    if raw_name is not None and not isinstance(raw_name, str):
-        raise HTTPException(status_code=422, detail="Некорректное имя")
-    display_name = (raw_name or "").strip() or username
+    password = _validate_pw_or_422(payload.password)
+    display_name = (payload.display_name or "").strip() or username
     if len(display_name) > 64:
         raise HTTPException(status_code=422, detail="Имя не длиннее 64 символов")
 
@@ -237,39 +323,45 @@ async def admin_create_user(
         raise HTTPException(
             status_code=409, detail=f"Пользователь «{username}» уже существует"
         ) from err
-    return {"ok": True, "user": {**_user_public(created), "is_active": True, "searches_count": 0}}
+    return AdminCreateUserResponse(
+        ok=True,
+        user=AdminUserItem(**_user_public(created), is_active=True, searches_count=0),
+    )
 
 
-@auth_router.post("/api/admin/users/{user_id}/active")
+@auth_router.post(
+    "/api/admin/users/{user_id}/active", response_model=OkResponse, tags=["Admin"]
+)
 async def admin_set_user_active(
-    user_id: str, request: Request, payload: dict[str, Any] = Body(...)
-) -> dict[str, Any]:
+    user_id: str, request: Request, payload: AdminUserActiveRequest
+) -> OkResponse:
     """Enable or disable a non-admin account."""
     db = request.app.state.db
     target = await db.get_user_by_id(user_id)
     if not target:
         raise HTTPException(status_code=404, detail="Пользователь не найден")
-    active = payload.get("is_active")
-    if not isinstance(active, bool):
-        raise HTTPException(status_code=422, detail="Укажите is_active: true/false")
-    if not active and target["id"] == request.state.user["id"]:
+    if not payload.is_active and target["id"] == request.state.user["id"]:
         raise HTTPException(status_code=400, detail="Нельзя отключить свою учётную запись")
-    if not active and target["is_admin"]:
+    if not payload.is_active and target["is_admin"]:
         raise HTTPException(status_code=400, detail="Администратора нельзя отключить из интерфейса")
-    await db.set_user_active(user_id, active)
-    return {"ok": True}
+    await db.set_user_active(user_id, payload.is_active)
+    return OkResponse(ok=True)
 
 
-@auth_router.post("/api/admin/users/{user_id}/reset-password")
+@auth_router.post(
+    "/api/admin/users/{user_id}/reset-password",
+    response_model=OkResponse,
+    tags=["Admin"],
+)
 async def admin_reset_password(
-    user_id: str, request: Request, payload: dict[str, Any] = Body(...)
-) -> dict[str, Any]:
+    user_id: str, request: Request, payload: AdminResetPasswordRequest
+) -> OkResponse:
     """Reset a user's password and invalidate other sessions."""
     db = request.app.state.db
     target = await db.get_user_by_id(user_id)
     if not target:
         raise HTTPException(status_code=404, detail="Пользователь не найден")
-    password = _extract_password(payload)
+    password = _validate_pw_or_422(payload.password)
     pw_hash = await asyncio.to_thread(hash_password, password)
     current_token = request.cookies.get(SESSION_COOKIE)
     keep_hash = (
@@ -278,4 +370,4 @@ async def admin_reset_password(
         else None
     )
     await db.set_user_password(user_id, pw_hash, keep_token_hash=keep_hash)
-    return {"ok": True}
+    return OkResponse(ok=True)

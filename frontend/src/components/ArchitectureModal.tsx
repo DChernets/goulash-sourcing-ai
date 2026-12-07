@@ -23,13 +23,13 @@ export function ArchitectureModal({ open, onClose }: ArchitectureModalProps) {
               Как устроен Goulash Sourcing AI
             </h2>
             <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-              Пайплайн от поискового запроса до решения, кому из поставщиков написать первым
+              Пайплайн от поискового запроса по городу РФ до решения, кому написать первым
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Закрыть описание архитектуры"
+            aria-label="Закрыть описание сервиса"
             className="rounded-lg p-1 text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text)]"
           >
             <X className="h-5 w-5" />
@@ -41,60 +41,73 @@ export function ArchitectureModal({ open, onClose }: ArchitectureModalProps) {
             <div className="rounded-xl border border-[var(--card-border)] bg-[var(--surface)] p-3.5">
               <div className="flex items-center gap-2 font-bold text-[var(--text)]">
                 <Sparkles className="h-4 w-4 text-[var(--c-link)]" />
-                <span>1. Мультиисточный поиск (4+ канала)</span>
+                <span>1. Мультиисточный поиск по РФ (4+ канала)</span>
               </div>
               <p className="mt-1.5 text-[var(--text-muted)]">
-                Параллельно работают: поиск по сайтам компаний (Web),{" "}
-                <strong>Карты и справочники</strong> (опционально 2ГИС API и геопоиск баз и
-                складов с телефоном и рейтингом),{" "}
-                <strong>российские B2B-каталоги</strong> (Supl.biz, Agroserver, Pulscen, Optlist,
-                Foodmarkets, Яндекс.Карты/2ГИС), а также живые офферы из Telegram-чатов{" "}
-                <strong>Sensor</strong>. Для Топ-3 автоматически проверяются отзывы в сети.
+                Города подсказываются через DaData ФИАС. Параллельно работают: поиск по сайтам
+                компаний (Web), <strong>Карты и справочники</strong> (локальные оптовые базы,
+                склады и опционально 2ГИС API), <strong>российские B2B-каталоги</strong>{" "}
+                (Supl.biz, Agroserver, Foodmarkets, Meatinfo, Milknet и др.) и{" "}
+                <strong>16 оптовых Telegram-чатов Sensor</strong>.
               </p>
             </div>
 
             <div className="rounded-xl border border-[var(--card-border)] bg-[var(--surface)] p-3.5">
               <div className="flex items-center gap-2 font-bold text-[var(--text)]">
                 <ShieldCheck className="h-4 w-4 text-[var(--c-green)]" />
-                <span>2. Кодовая верификация фактов</span>
+                <span>2. Кодовая верификация и очистка данных</span>
               </div>
               <p className="mt-1.5 text-[var(--text-muted)]">
-                Телефоны, email, Telegram/WhatsApp ссылки, ИНН (контрольная сумма ФНС 10/12 цифр) и
-                цитаты проверяются кодом против реального текста и DOM-ссылок страницы. Выдуманные LLM
-                контакты и рекламная вода вместо цен отбрасываются автоматически.
+                Телефоны, email, кликабельные WhatsApp/Telegram (с проверкой типа: личный контакт,
+                бот или канал), ИНН ФНС и цитаты сверяются с текстом и DOM источника. Кириллические{" "}
+                <code className="rounded bg-[var(--veil)] px-1 py-0.5">.рф</code>-домены
+                декодируются из Punycode, а адреса с карт приводятся к кириллице.
               </p>
             </div>
 
             <div className="rounded-xl border border-[var(--card-border)] bg-[var(--surface)] p-3.5">
               <div className="flex items-center gap-2 font-bold text-[var(--text)]">
                 <Database className="h-4 w-4 text-[var(--c-sky)]" />
-                <span>3. Проверка ЕГРЮЛ (DaData)</span>
+                <span>3. ЕГРЮЛ (DaData) и живые отзывы</span>
               </div>
               <p className="mt-1.5 text-[var(--text-muted)]">
-                По подтверждённому ИНН или названию с привязкой к городу подтягиваются статус в ЕГРЮЛ,
-                стаж компании, основной ОКВЭД и руководитель. Организации в ликвидации/банкротстве
-                получают явный риск-флаг и штраф -40 баллов.
+                По ИНН или названию с городом подтягиваются статус ЕГРЮЛ, стаж, ОКВЭД и
+                руководитель (риск-штраф -40 при ликвидации). Для Топ-3 и по кнопке{" "}
+                <strong>«Обновить отзывы»</strong> собираются реальные выдержки отзывов с
+                прямыми ссылками на Яндекс Карты и 2ГИС.
               </p>
             </div>
 
             <div className="rounded-xl border border-[var(--card-border)] bg-[var(--surface)] p-3.5">
               <div className="flex items-center gap-2 font-bold text-[var(--text)]">
                 <Layers className="h-4 w-4 text-[var(--c-amber)]" />
-                <span>4. Помощь в решении и прямой RFQ</span>
+                <span>4. Решение, AI-сравнение и прямой RFQ</span>
               </div>
               <p className="mt-1.5 text-[var(--text-muted)]">
-                Блок "Кому написать первым" ранжирует поставщиков под выбранный приоритет закупщика
-                (Сбалансированный / Надёжность / Цена и MOQ / Быстрый контакт). По каждому баллу
-                доступен пошаговый разбор, а запрос КП открывает Telegram/WhatsApp/Email в один клик.
+                Блок «Кому написать первым» ранжирует кандидатов под 4 приоритета закупщика с
+                прозрачным разбором балла 0-100 и AI-сравнением Топ-4. Генератор КП подставляет
+                объём, город и требования без заглушек и открывает Telegram/WhatsApp/Email в один
+                клик. Поддерживаются статусы, заметки, экспорт CSV, 6 тем и изолированные аккаунты.
               </p>
             </div>
           </div>
 
           <div className="rounded-xl border border-[var(--card-border)] bg-[var(--surface)] p-3.5">
-            <div className="font-bold text-[var(--text)]">Интеграция с ERP Goulash через REST / SSE</div>
+            <div className="font-bold text-[var(--text)]">
+              Интеграция с ERP Goulash через REST / SSE API v1.0.0
+            </div>
             <p className="mt-1 text-[var(--text-muted)]">
-              Веб-интерфейс решает ежедневную работу закупщика, а открытый OpenAPI (`/docs`) позволяет
-              встроить поиск, скоринг и генерацию RFQ прямо в интерфейс закупщика внутри Goulash ERP.
+              Веб-интерфейс закрывает ежедневную работу закупщика, а типизированный OpenAPI{" "}
+              <a
+                href="/docs"
+                target="_blank"
+                rel="noreferrer"
+                className="font-semibold text-[var(--c-link)] underline underline-offset-2"
+              >
+                /docs
+              </a>{" "}
+              позволяет встроить автоподсказку городов, поиск, SSE-стрим прогресса, скоринг, отзывы
+              и генерацию RFQ напрямую в Goulash ERP.
             </p>
           </div>
         </div>

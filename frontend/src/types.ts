@@ -52,6 +52,7 @@ export interface VerifiedTelegramContact {
 
 export interface HealthResponse {
   status: string;
+  version?: string;
   dadata_configured: boolean;
   gemini_configured: boolean;
   maps_configured?: boolean;

@@ -42,13 +42,14 @@ def _track_task(request: Request, coro) -> asyncio.Task:
     return task
 
 
-@router.get("/healthz")
+@router.get("/healthz", tags=["System"])
 async def healthz(request: Request) -> dict:
-    """Service health and configuration summary (no secrets)."""
+    """Service health, API version, and integration summary (no secrets)."""
     settings = request.app.state.settings
     has_gemini = bool(settings.gemini_api_key.strip())
     return {
         "status": "ok",
+        "version": request.app.version,
         "dadata_configured": bool(settings.dadata_api_key.strip()),
         "gemini_configured": has_gemini,
         "maps_configured": has_gemini,
@@ -63,7 +64,7 @@ async def healthz(request: Request) -> dict:
     }
 
 
-@router.get("/api/cities/suggest")
+@router.get("/api/cities/suggest", tags=["System"])
 async def suggest_cities(
     request: Request, q: str = Query("", min_length=0, max_length=80)
 ) -> dict[str, list[dict[str, str]]]:
@@ -93,7 +94,11 @@ async def suggest_cities(
     return {"cities": cities}
 
 
-@router.post("/api/searches", response_model=SearchDetailResponse | SearchSummaryResponse)
+@router.post(
+    "/api/searches",
+    response_model=SearchDetailResponse | SearchSummaryResponse,
+    tags=["Searches"],
+)
 async def create_search(payload: SearchCreateRequest, request: Request):
     """Create and run a supplier search (either async with SSE or synchronous)."""
     db = request.app.state.db
@@ -151,7 +156,7 @@ async def create_search(payload: SearchCreateRequest, request: Request):
     )
 
 
-@router.get("/api/searches", response_model=list[SearchSummaryResponse])
+@router.get("/api/searches", response_model=list[SearchSummaryResponse], tags=["Searches"])
 async def list_searches(request: Request, limit: int = 30) -> list[SearchSummaryResponse]:
     """List saved and recent supplier searches belonging to the signed-in account."""
     db = request.app.state.db
@@ -159,7 +164,7 @@ async def list_searches(request: Request, limit: int = 30) -> list[SearchSummary
     return await db.list_searches(user_id=user_id, limit=min(max(limit, 1), 100))
 
 
-@router.get("/api/searches/{search_id}", response_model=SearchDetailResponse)
+@router.get("/api/searches/{search_id}", response_model=SearchDetailResponse, tags=["Searches"])
 async def get_search(search_id: str, request: Request) -> SearchDetailResponse:
     """Fetch full details and ranked suppliers for one search."""
     db = request.app.state.db
@@ -170,7 +175,7 @@ async def get_search(search_id: str, request: Request) -> SearchDetailResponse:
     return detail
 
 
-@router.get("/api/searches/{search_id}/stream")
+@router.get("/api/searches/{search_id}/stream", tags=["Searches"])
 async def stream_search_progress(search_id: str, request: Request) -> StreamingResponse:
     """Stream real-time SSE progress events for a running or completed search."""
     db = request.app.state.db
@@ -239,7 +244,9 @@ async def stream_search_progress(search_id: str, request: Request) -> StreamingR
     )
 
 
-@router.post("/api/searches/{search_id}/refresh", response_model=SearchSummaryResponse)
+@router.post(
+    "/api/searches/{search_id}/refresh", response_model=SearchSummaryResponse, tags=["Searches"]
+)
 async def refresh_search(search_id: str, request: Request) -> SearchSummaryResponse:
     """Clear cached cards for a search and re-run discovery + enrichment."""
     db = request.app.state.db
@@ -279,7 +286,7 @@ async def refresh_search(search_id: str, request: Request) -> SearchSummaryRespo
     )
 
 
-@router.get("/api/searches/{search_id}/export.csv")
+@router.get("/api/searches/{search_id}/export.csv", tags=["Searches"])
 async def export_search_csv(search_id: str, request: Request) -> Response:
     """Export all suppliers from a search as UTF-8-SIG CSV for Excel."""
     db = request.app.state.db
@@ -348,7 +355,7 @@ async def export_search_csv(search_id: str, request: Request) -> Response:
     )
 
 
-@router.get("/api/suppliers/{supplier_id}", response_model=SupplierCard)
+@router.get("/api/suppliers/{supplier_id}", response_model=SupplierCard, tags=["Suppliers"])
 async def get_supplier(supplier_id: str, request: Request) -> SupplierCard:
     """Get a single supplier card."""
     db = request.app.state.db
@@ -359,7 +366,7 @@ async def get_supplier(supplier_id: str, request: Request) -> SupplierCard:
     return card
 
 
-@router.patch("/api/suppliers/{supplier_id}", response_model=SupplierCard)
+@router.patch("/api/suppliers/{supplier_id}", response_model=SupplierCard, tags=["Suppliers"])
 async def patch_supplier(
     supplier_id: str, payload: SupplierPatchRequest, request: Request
 ) -> SupplierCard:
@@ -377,7 +384,9 @@ async def patch_supplier(
     return updated
 
 
-@router.post("/api/suppliers/{supplier_id}/refresh", response_model=SupplierCard)
+@router.post(
+    "/api/suppliers/{supplier_id}/refresh", response_model=SupplierCard, tags=["Suppliers"]
+)
 async def refresh_supplier(supplier_id: str, request: Request) -> SupplierCard:
     """Re-crawl, re-verify, and re-score one supplier card."""
     db = request.app.state.db
@@ -391,7 +400,9 @@ async def refresh_supplier(supplier_id: str, request: Request) -> SupplierCard:
     return updated
 
 
-@router.post("/api/suppliers/{supplier_id}/reviews", response_model=SupplierCard)
+@router.post(
+    "/api/suppliers/{supplier_id}/reviews", response_model=SupplierCard, tags=["Suppliers"]
+)
 async def check_supplier_reviews(supplier_id: str, request: Request) -> SupplierCard:
     """Collect grounded public reviews for a supplier, update score, and persist."""
     db = request.app.state.db
@@ -411,7 +422,7 @@ async def check_supplier_reviews(supplier_id: str, request: Request) -> Supplier
     return updated
 
 
-@router.post("/api/suppliers/{supplier_id}/rfq", response_model=RfqResponse)
+@router.post("/api/suppliers/{supplier_id}/rfq", response_model=RfqResponse, tags=["Decision"])
 async def draft_supplier_rfq(
     supplier_id: str, payload: RfqRequest, request: Request
 ) -> RfqResponse:
@@ -448,7 +459,7 @@ async def draft_supplier_rfq(
         ) from exc
 
 
-@router.post("/api/compare", response_model=CompareResponse)
+@router.post("/api/compare", response_model=CompareResponse, tags=["Decision"])
 async def compare_selected_suppliers(
     payload: CompareRequest, request: Request
 ) -> CompareResponse:
