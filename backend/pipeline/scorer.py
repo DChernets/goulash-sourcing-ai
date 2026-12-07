@@ -6,6 +6,7 @@ from backend.schemas import (
     DaDataProfile,
     ScoreBreakdown,
     ScoreComponent,
+    SupplierCard,
     SupplierReputation,
     SupplierType,
     VerifiedTelegramContact,
@@ -79,6 +80,34 @@ def _score_region(
     )
 
 
+def _region_risk_flag(region_match: str, target_city: str) -> str | None:
+    if region_match == "federal":
+        return (
+            f"Поставщик из другого региона РФ: доставка в г. {target_city} "
+            "не подтверждена сайтом"
+        )
+    if region_match == "unknown":
+        return f"Регион работы не ясен: доставка в г. {target_city} не подтверждена"
+    return None
+
+
+def apply_region_tiering(card: SupplierCard, target_city: str) -> None:
+    """Backfill region_match classification for cards persisted before tiering existed."""
+    if not target_city.strip():
+        return
+    component, match = _score_region(
+        target_city, card.city_or_regions, card.delivery_terms, card.dadata
+    )
+    breakdown = card.score_breakdown
+    breakdown.region_match = match  # type: ignore[assignment]
+    components = [c for c in breakdown.components if c.key != "region_match"]
+    components.insert(min(1, len(components)), component)
+    breakdown.components = components
+    flag = _region_risk_flag(match, target_city)
+    if flag and flag not in breakdown.risk_flags:
+        breakdown.risk_flags.append(flag)
+
+
 def score_supplier(
     supplier_type: SupplierType,
     target_city: str,
@@ -117,14 +146,9 @@ def score_supplier(
         target_city, city_or_regions, delivery_terms, dadata
     )
     components.append(region_component)
-    if region_match == "federal":
-        risk_flags.append(
-            f"Поставщик из другого региона РФ: доставка в г. {target_city} не подтверждена сайтом"
-        )
-    elif region_match == "unknown":
-        risk_flags.append(
-            f"Регион работы не ясен: доставка в г. {target_city} не подтверждена"
-        )
+    flag = _region_risk_flag(region_match, target_city)
+    if flag:
+        risk_flags.append(flag)
 
     has_wa = any("wa.me/" in m.lower() or "whatsapp" in m.lower() for m in messengers)
     tg_list = telegram_contacts or []

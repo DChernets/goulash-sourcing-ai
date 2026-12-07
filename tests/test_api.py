@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
@@ -218,3 +219,78 @@ async def test_api_lifecycle_and_exports(tmp_path: Path) -> None:
             r_rfq = await client.post("/api/suppliers/sup2/rfq", json={"channel": "telegram"})
             assert r_rfq.status_code == 200
             assert "прайс" in r_rfq.json()["message"]
+
+
+@pytest.mark.asyncio
+async def test_hydration_backfills_region_tiering_for_legacy_cards(tmp_path: Path) -> None:
+    db_file = tmp_path / "legacy.db"
+    cfg = Settings(database_path=str(db_file), gemini_api_key="test-key")
+    app = create_app(settings=cfg)
+    await app.state.db.init_db()
+    demo = await app.state.db.ensure_demo_user()
+    db = app.state.db
+
+    sid = await db.create_search("ягоды", "Владивосток", [], ["web"], user_id=demo["id"])
+    bd = score_supplier(
+        "manufacturer",
+        "Владивосток",
+        ["Севастополь", "Крым"],
+        ["+7 978 609-65-29"],
+        [],
+        [],
+        "Севастополь, доставка СДЭК",
+        None,
+        None,
+        [],
+        None,
+    )
+    card = SupplierCard(
+        id="leg1",
+        search_id=sid,
+        source_type="web",
+        source_label="Web",
+        source_url="https://x.ru",
+        domain="x.ru",
+        company_name="КрымЯгода",
+        supplier_type="manufacturer",
+        city_or_regions=["Севастополь", "Крым"],
+        phones=["+7 978 609-65-29"],
+        delivery_terms="Севастополь, доставка СДЭК",
+        score=bd.total,
+        score_breakdown=bd,
+        scraped_at=datetime.now(UTC),
+    )
+    legacy_payload = json.loads(card.model_dump_json())
+    assert '"region_match":' in json.dumps(legacy_payload)
+    del legacy_payload["score_breakdown"]["region_match"]
+    now_iso = card.scraped_at.isoformat()
+    async with db._connect() as conn:
+        await conn.execute(
+            "INSERT INTO suppliers (id, search_id, source_type, domain, source_url, company_name,"
+            " inn, score, status, notes, card_json, scraped_at, updated_at)"
+            " VALUES (?,?,?,?,?,?,NULL,?, 'new', '', ?, ?, ?)",
+            (
+                "leg1",
+                sid,
+                "web",
+                "x.ru",
+                "https://x.ru",
+                "КрымЯгода",
+                bd.total,
+                json.dumps(legacy_payload, ensure_ascii=False),
+                now_iso,
+                now_iso,
+            ),
+        )
+        await conn.commit()
+
+    detail = await db.get_search(sid, user_id=demo["id"])
+    hydrated = detail.suppliers[0]
+    assert hydrated.score_breakdown.region_match == "federal"
+    assert any("Владивосток не подтверждена" in f for f in hydrated.score_breakdown.risk_flags)
+
+    fresh = card.model_copy(update={"id": "fresh1"})
+    await db.save_supplier(fresh)
+    reread = await db.get_search(sid, user_id=demo["id"])
+    fresh_card = next(s for s in reread.suppliers if s.id == "fresh1")
+    assert fresh_card.score_breakdown.region_match == bd.region_match

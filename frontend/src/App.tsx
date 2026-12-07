@@ -373,12 +373,13 @@ export function App() {
   );
 
   const regionGroups = useMemo(() => {
+    const city = activeSearch?.city || "";
     const byMatch = (match: "local" | "federal" | "unknown") =>
       visibleEvaluated.filter((ev) => (ev.supplier.score_breakdown.region_match ?? "unknown") === match);
     const groups = [
-      { key: "local" as const, title: `Местные поставщики — ${activeSearch?.city || ""}`, items: byMatch("local") },
-      { key: "federal" as const, title: "Федеральные поставщики (доставка по РФ)", items: byMatch("federal") },
-      { key: "unknown" as const, title: "Регион работы не подтверждён", items: byMatch("unknown") },
+      { key: "local" as const, title: `Доставка в ${city}: подтверждена`, items: byMatch("local") },
+      { key: "federal" as const, title: `Другие регионы — доставку в ${city} уточнить`, items: byMatch("federal") },
+      { key: "unknown" as const, title: "Регион работы не определён", items: byMatch("unknown") },
     ];
     return groups.filter((g) => g.items.length > 0);
   }, [visibleEvaluated, activeSearch]);
@@ -419,6 +420,7 @@ export function App() {
         displayComponents={ev.components}
         priority={priority}
         rankIndex={rankIndex}
+        targetCity={activeSearch?.city || ""}
         selectedForCompare={compareIds.includes(sup.id)}
         compareDisabled={compareIds.length >= 4}
         checkingReviews={checkingReviewsId !== null && checkingReviewsId === sup.id}

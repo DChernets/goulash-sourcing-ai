@@ -14,6 +14,7 @@ from typing import Any
 import aiosqlite
 
 from backend.pipeline.reviews import human_review_source_title, unwrap_review_url
+from backend.pipeline.scorer import apply_region_tiering
 from backend.pipeline.validators import localize_ru_address
 from backend.schemas import (
     CompareResponse,
@@ -566,7 +567,7 @@ class Database:
         if not row:
             return None
 
-        suppliers = await self.list_suppliers_for_search(search_id)
+        suppliers = await self.list_suppliers_for_search(search_id, target_city=row["city"])
         comparisons = await self.list_comparisons_for_search(search_id)
         return SearchDetailResponse(
             id=row["id"],
@@ -586,11 +587,16 @@ class Database:
             comparisons=comparisons,
         )
 
-    def _hydrate_supplier_row(self, row: aiosqlite.Row) -> SupplierCard:
-        card = SupplierCard.model_validate_json(row["card_json"])
+    def _hydrate_supplier_row(
+        self, row: aiosqlite.Row, target_city: str | None = None
+    ) -> SupplierCard:
+        raw_json = row["card_json"]
+        card = SupplierCard.model_validate_json(raw_json)
         card.status = row["status"]
         card.notes = row["notes"]
         card.is_stale = compute_is_stale(card.scraped_at, self.stale_after_days)
+        if target_city and '"region_match":' not in raw_json:
+            apply_region_tiering(card, target_city)
         if card.address:
             if (
                 card.dadata
@@ -699,7 +705,7 @@ class Database:
             if user_id is not None:
                 cursor = await conn.execute(
                     """
-                    SELECT sup.*
+                    SELECT sup.*, s.city AS target_city
                     FROM suppliers sup
                     JOIN searches s ON s.id = sup.search_id
                     WHERE sup.id = ? AND s.user_id = ?
@@ -707,13 +713,23 @@ class Database:
                     (supplier_id, user_id),
                 )
             else:
-                cursor = await conn.execute("SELECT * FROM suppliers WHERE id = ?", (supplier_id,))
+                cursor = await conn.execute(
+                    """
+                    SELECT sup.*, s.city AS target_city
+                    FROM suppliers sup
+                    JOIN searches s ON s.id = sup.search_id
+                    WHERE sup.id = ?
+                    """,
+                    (supplier_id,),
+                )
             row = await cursor.fetchone()
         if not row:
             return None
-        return self._hydrate_supplier_row(row)
+        return self._hydrate_supplier_row(row, target_city=row["target_city"])
 
-    async def list_suppliers_for_search(self, search_id: str) -> list[SupplierCard]:
+    async def list_suppliers_for_search(
+        self, search_id: str, target_city: str | None = None
+    ) -> list[SupplierCard]:
         """Return all supplier cards for a search sorted by score descending."""
         async with self._connect() as conn:
             cursor = await conn.execute(
@@ -721,7 +737,7 @@ class Database:
                 (search_id,),
             )
             rows = await cursor.fetchall()
-        return [self._hydrate_supplier_row(row) for row in rows]
+        return [self._hydrate_supplier_row(row, target_city=target_city) for row in rows]
 
     async def save_comparison(self, compare: CompareResponse) -> None:
         """Persist a side-by-side comparison verdict."""

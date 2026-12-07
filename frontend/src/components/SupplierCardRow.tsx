@@ -35,6 +35,7 @@ interface SupplierCardRowProps {
   displayComponents: ScoreComponent[];
   priority: DecisionPriority;
   rankIndex?: number | null;
+  targetCity?: string;
   selectedForCompare: boolean;
   compareDisabled: boolean;
   checkingReviews?: boolean;
@@ -51,6 +52,7 @@ export function SupplierCardRow({
   displayComponents,
   priority,
   rankIndex,
+  targetCity,
   selectedForCompare,
   compareDisabled,
   checkingReviews = false,
@@ -64,6 +66,13 @@ export function SupplierCardRow({
   const isRiskyEntity =
     dd && (dd.status === "LIQUIDATING" || dd.status === "LIQUIDATED" || dd.status === "BANKRUPT");
   const verifiedQuotesCount = supplier.evidence_quotes.filter((q) => q.verified).length;
+  const regionMatch = supplier.score_breakdown.region_match ?? "unknown";
+  const originCity =
+    dd?.address?.match(/г\.?\s+([^,]+)/)?.[1]?.trim() || supplier.city_or_regions[0] || "";
+  const isOtherRegion =
+    regionMatch !== "local" &&
+    Boolean(originCity) &&
+    originCity.toLowerCase() !== (targetCity || "").toLowerCase();
   const sortedMessengers = sortMessengersByReachability(
     supplier.messengers,
     supplier.telegram_contacts,
@@ -110,6 +119,12 @@ export function SupplierCardRow({
               <span className="text-xs text-[var(--text-muted)]">
                 {SUPPLIER_TYPE_LABELS[supplier.supplier_type]}
               </span>
+
+              {isOtherRegion ? (
+                <span className="inline-flex items-center rounded-full bg-[var(--c-amber)]/10 px-2 py-0.5 text-[11px] font-medium text-[var(--c-amber)]">
+                  Другой регион{originCity ? `: ${originCity}` : ""}
+                </span>
+              ) : null}
 
               {dd ? (
                 <span
