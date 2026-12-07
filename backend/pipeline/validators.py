@@ -136,7 +136,8 @@ def normalize_emails(emails: list[str]) -> list[str]:
     result: list[str] = []
     seen: set[str] = set()
     for raw in emails:
-        addr = (raw or "").strip().lower()
+        cleaned = re.sub(r"[\u200b-\u200f\ufeff\s]+", "", raw or "").lower()
+        addr = cleaned.strip(".,;:<>\"'")
         if "@" not in addr or "." not in addr.split("@", 1)[1]:
             continue
         if addr not in seen:

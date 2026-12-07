@@ -1,4 +1,7 @@
 import type {
+  AdminUserItem,
+  AuthMeResponse,
+  AuthUser,
   CompareResponse,
   HealthResponse,
   ProgressEvent,
@@ -12,6 +15,7 @@ import type {
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   const resp = await fetch(url, {
+    credentials: "same-origin",
     headers: {
       "Content-Type": "application/json",
       ...(init?.headers ?? {}),
@@ -20,13 +24,95 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   });
   if (!resp.ok) {
     const text = await resp.text();
-    throw new Error(text || `HTTP ${resp.status}`);
+    let message = `HTTP ${resp.status}`;
+    if (text) {
+      try {
+        const parsed = JSON.parse(text) as { detail?: unknown };
+        if (typeof parsed.detail === "string" && parsed.detail) {
+          message = parsed.detail;
+        } else {
+          message = text;
+        }
+      } catch {
+        message = text;
+      }
+    }
+    throw new Error(message);
   }
   return (await resp.json()) as T;
 }
 
 export function fetchHealth(): Promise<HealthResponse> {
   return requestJson<HealthResponse>("/healthz");
+}
+
+export function fetchAuthMe(): Promise<AuthMeResponse> {
+  return requestJson<AuthMeResponse>("/api/auth/me");
+}
+
+export function loginUser(payload: { username: string; password: string }): Promise<{ ok: boolean; user: AuthUser }> {
+  return requestJson<{ ok: boolean; user: AuthUser }>("/api/auth/login", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function registerUser(payload: {
+  username: string;
+  display_name?: string;
+  password: string;
+}): Promise<{ ok: boolean; user: AuthUser }> {
+  return requestJson<{ ok: boolean; user: AuthUser }>("/api/auth/register", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function loginDemo(): Promise<{ ok: boolean; user: AuthUser }> {
+  return requestJson<{ ok: boolean; user: AuthUser }>("/api/auth/demo", {
+    method: "POST",
+  });
+}
+
+export function logoutUser(): Promise<{ ok: boolean }> {
+  return requestJson<{ ok: boolean }>("/api/auth/logout", {
+    method: "POST",
+  });
+}
+
+export function listAdminUsers(): Promise<{ users: AdminUserItem[]; min_password_len: number }> {
+  return requestJson<{ users: AdminUserItem[]; min_password_len: number }>("/api/admin/users");
+}
+
+export function createAdminUser(payload: {
+  username: string;
+  display_name?: string;
+  password: string;
+}): Promise<{ ok: boolean; user: AdminUserItem }> {
+  return requestJson<{ ok: boolean; user: AdminUserItem }>("/api/admin/users", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function setAdminUserActive(userId: string, isActive: boolean): Promise<{ ok: boolean }> {
+  return requestJson<{ ok: boolean }>(`/api/admin/users/${encodeURIComponent(userId)}/active`, {
+    method: "POST",
+    body: JSON.stringify({ is_active: isActive }),
+  });
+}
+
+export function resetAdminUserPassword(
+  userId: string,
+  password: string,
+): Promise<{ ok: boolean }> {
+  return requestJson<{ ok: boolean }>(
+    `/api/admin/users/${encodeURIComponent(userId)}/reset-password`,
+    {
+      method: "POST",
+      body: JSON.stringify({ password }),
+    },
+  );
 }
 
 export function listSearches(): Promise<SearchSummary[]> {

@@ -22,6 +22,7 @@ interface SearchBarProps {
   activeSearchId: string | null;
   isSearching: boolean;
   health: HealthResponse | null;
+  draft?: { category: string; city: string; nonce: number } | null;
   onSubmitSearch: (payload: {
     category: string;
     city: string;
@@ -36,6 +37,7 @@ export function SearchBar({
   activeSearchId,
   isSearching,
   health,
+  draft,
   onSubmitSearch,
   onSelectSearch,
 }: SearchBarProps) {
@@ -45,6 +47,12 @@ export function SearchBar({
   const [selectedSources, setSelectedSources] = useState<SourceType[]>(["web", "maps", "b2b"]);
   const [userTouchedSources, setUserTouchedSources] = useState(false);
   const [optionsOpen, setOptionsOpen] = useState(false);
+
+  useEffect(() => {
+    if (!draft) return;
+    setCategory(draft.category);
+    setCity(draft.city || "Москва");
+  }, [draft]);
 
   const sensorConfigured = health?.sensor_configured ?? false;
   const twogisConfigured = health?.twogis_configured ?? false;
@@ -230,7 +238,7 @@ export function SearchBar({
         </div>
       ) : null}
 
-      {searches.length > 0 ? (
+      {activeSearchId && searches.length > 0 ? (
         <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-[var(--card-border)] pt-2.5">
           <span className="mr-1 text-[11px] font-medium text-[var(--text-dim)]">Запросы:</span>
           {searches.slice(0, 8).map((s) => {

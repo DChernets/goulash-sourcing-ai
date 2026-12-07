@@ -5,13 +5,21 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from google import genai
 
+from backend.api.auth_routes import auth_router
 from backend.api.routes import router
+from backend.auth import (
+    SESSION_COOKIE,
+    LoginThrottle,
+    hash_password,
+    same_origin_ok,
+    token_hash,
+)
 from backend.config import Settings, build_genai_client
 from backend.connectors.sensor_telegram import SensorTelegramConnector
 from backend.connectors.twogis import TwoGisConnector
@@ -51,6 +59,13 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         await db.init_db()
+        await db.ensure_demo_user(cfg.demo_username)
+        if cfg.admin_password.strip():
+            await db.ensure_admin_user(
+                cfg.admin_username,
+                "Администратор",
+                hash_password(cfg.admin_password.strip()),
+            )
         yield
         for task in list(app.state.tasks):
             task.cancel()
@@ -68,7 +83,40 @@ def create_app(
     app.state.genai_client = client
     app.state.dadata_enricher = enricher
     app.state.orchestrator = orchestrator
+    app.state.throttle = LoginThrottle()
     app.state.tasks = set()
+
+    public_api_paths = {
+        "/healthz",
+        "/docs",
+        "/redoc",
+        "/openapi.json",
+        "/api/auth/me",
+        "/api/auth/login",
+        "/api/auth/register",
+        "/api/auth/demo",
+        "/api/auth/logout",
+    }
+    unsafe_methods = {"POST", "PUT", "PATCH", "DELETE"}
+
+    @app.middleware("http")
+    async def enforce_session_auth(request: Request, call_next):
+        if request.method in unsafe_methods and not same_origin_ok(request):
+            return JSONResponse({"detail": "Cross-origin request rejected"}, status_code=403)
+
+        token = request.cookies.get(SESSION_COOKIE)
+        user = await db.get_session_user(token_hash(token)) if token else None
+        request.state.user = user
+
+        path = request.url.path
+        if path.startswith("/api/") and path not in public_api_paths:
+            if user is None:
+                return JSONResponse({"detail": "Требуется авторизация"}, status_code=401)
+            if path.startswith("/api/admin/") and not user["is_admin"]:
+                return JSONResponse(
+                    {"detail": "Доступ только для администратора"}, status_code=403
+                )
+        return await call_next(request)
 
     app.add_middleware(
         CORSMiddleware,
@@ -78,6 +126,7 @@ def create_app(
         allow_headers=["*"],
     )
 
+    app.include_router(auth_router)
     app.include_router(router)
 
     dist_dir = Path(cfg.frontend_dist_dir)

@@ -15,13 +15,14 @@ from backend.pipeline.scorer import score_supplier
 from backend.schemas import CompareResponse, RfqResponse, SupplierCard, SupplierCompareNote
 
 
-async def _seed_sample_search(app) -> tuple[str, list[str]]:
+async def _seed_sample_search(app, user_id: str) -> tuple[str, list[str]]:
     db = app.state.db
     sid = await db.create_search(
         category="сыр моцарелла оптом",
         city="Екатеринбург",
         requirements=["Меркурий"],
         sources=["web"],
+        user_id=user_id,
     )
     await db.update_search_status(sid, "completed", stats={"relevant_saved": 2})
 
@@ -103,11 +104,15 @@ async def test_api_lifecycle_and_exports(tmp_path: Path) -> None:
     )
     app = create_app(settings=cfg)
     await app.state.db.init_db()
+    demo_user = await app.state.db.ensure_demo_user()
 
-    sid, sup_ids = await _seed_sample_search(app)
+    sid, sup_ids = await _seed_sample_search(app, demo_user["id"])
 
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        r_demo = await client.post("/api/auth/demo")
+        assert r_demo.status_code == 200
+
         r_health = await client.get("/healthz")
         assert r_health.status_code == 200
         assert r_health.json()["status"] == "ok"

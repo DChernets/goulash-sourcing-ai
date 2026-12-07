@@ -57,8 +57,9 @@ async def seed(reset: bool) -> None:
 
     db = Database(db_path, stale_after_days=cfg.stale_after_days)
     await db.init_db()
+    demo_user = await db.ensure_demo_user(cfg.demo_username)
 
-    existing = await db.list_searches(limit=100)
+    existing = await db.list_searches(user_id=demo_user["id"], limit=100)
     existing_keys = {(s.category.lower(), s.city.lower()) for s in existing}
 
     bus = ProgressBus()
@@ -103,6 +104,7 @@ async def seed(reset: bool) -> None:
             requirements=preset["requirements"],
             sources=sources_to_use,
             is_preset=True,
+            user_id=demo_user["id"],
         )
         await orchestrator.run_search(
             search_id=sid,

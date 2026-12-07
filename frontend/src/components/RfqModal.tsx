@@ -24,7 +24,7 @@ import {
   telHref,
 } from "../utils";
 
-const RFQ_PROFILE_STORAGE_KEY = "goulash_rfq_profile";
+const RFQ_PROFILE_STORAGE_PREFIX = "goulash_rfq_profile";
 
 interface RfqProfile {
   companyName: string;
@@ -32,9 +32,13 @@ interface RfqProfile {
   deliveryAddress: string;
 }
 
-function loadSavedProfile(defaultCity: string): RfqProfile {
+function profileStorageKey(userId: string): string {
+  return `${RFQ_PROFILE_STORAGE_PREFIX}:${userId || "anon"}`;
+}
+
+function loadSavedProfile(userId: string, defaultCity: string): RfqProfile {
   try {
-    const raw = localStorage.getItem(RFQ_PROFILE_STORAGE_KEY);
+    const raw = localStorage.getItem(profileStorageKey(userId));
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<RfqProfile>;
       return {
@@ -55,6 +59,7 @@ function loadSavedProfile(defaultCity: string): RfqProfile {
 
 interface RfqModalProps {
   supplier: SupplierCard | null;
+  userId: string;
   searchCity: string;
   defaultRequirements: string[];
   onClose: () => void;
@@ -63,6 +68,7 @@ interface RfqModalProps {
 
 export function RfqModal({
   supplier,
+  userId,
   searchCity,
   defaultRequirements,
   onClose,
@@ -86,7 +92,7 @@ export function RfqModal({
 
   const persistProfile = (next: RfqProfile) => {
     try {
-      localStorage.setItem(RFQ_PROFILE_STORAGE_KEY, JSON.stringify(next));
+      localStorage.setItem(profileStorageKey(userId), JSON.stringify(next));
     } catch {
       // Ignore storage error
     }
@@ -131,7 +137,7 @@ export function RfqModal({
 
   useEffect(() => {
     if (!supplier) return;
-    const saved = loadSavedProfile(searchCity);
+    const saved = loadSavedProfile(userId, searchCity);
     setCompanyName(saved.companyName);
     setVolumeFreq(saved.volumeAndFrequency);
     setDeliveryAddr(saved.deliveryAddress || searchCity);
@@ -413,7 +419,7 @@ export function RfqModal({
                               isChannelOrGroup ? "bg-[var(--c-amber)]" : "bg-[var(--c-green)]"
                             }`}
                           />
-                          <span>{messengerLabel(m, supplier.telegram_contacts)}</span>
+                          <span>{messengerLabel(m, supplier.telegram_contacts, true)}</span>
                         </button>
                       );
                     })}

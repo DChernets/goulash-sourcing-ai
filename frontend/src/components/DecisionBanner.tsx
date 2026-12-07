@@ -1,7 +1,16 @@
-import { Check, Scale, Send } from "lucide-react";
+import { Check, ExternalLink, Scale, Send } from "lucide-react";
 import type { DecisionRecommendation } from "../decision";
 import type { SupplierCard } from "../types";
-import { SUPPLIER_TYPE_LABELS, formatAgeYears } from "../utils";
+import {
+  SUPPLIER_TYPE_LABELS,
+  formatAgeYears,
+  getMessengerHref,
+  getTelegramContactInfo,
+  isWhatsAppUrl,
+  messengerLabel,
+  sortMessengersByReachability,
+  telHref,
+} from "../utils";
 
 interface DecisionBannerProps {
   recommendation: DecisionRecommendation;
@@ -36,6 +45,25 @@ export function DecisionBanner({
     metaParts.push(`★ ${leader.rating.toFixed(1)}`);
   }
 
+  const sortedMessengers = sortMessengersByReachability(
+    leader.messengers,
+    leader.telegram_contacts,
+  );
+  const directMessengers = sortedMessengers
+    .filter((m) => {
+      if (isWhatsAppUrl(m)) return true;
+      const tg = getTelegramContactInfo(m, leader.telegram_contacts);
+      return Boolean(tg && tg.canDm);
+    })
+    .slice(0, 2);
+  const fallbackChannel =
+    directMessengers.length === 0 && sortedMessengers[0] ? sortedMessengers[0] : null;
+  const hasAnyContact =
+    directMessengers.length > 0 ||
+    fallbackChannel !== null ||
+    leader.phones.length > 0 ||
+    leader.emails.length > 0;
+
   return (
     <section className="surface-card rounded-xl border-l-[3px] border-l-[var(--primary)] px-4 py-3.5 sm:px-5">
       <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
@@ -69,6 +97,53 @@ export function DecisionBanner({
                 <span>{r}</span>
               </li>
             ))}
+            {hasAnyContact ? (
+              <li className="flex items-start gap-2">
+                <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--c-green)]" />
+                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
+                  <span>Связь:</span>
+                  {directMessengers.map((m) => (
+                    <a
+                      key={m}
+                      href={getMessengerHref(m, leader.telegram_contacts)}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 font-medium text-[var(--c-link)] hover:underline"
+                    >
+                      <span>{messengerLabel(m, leader.telegram_contacts)}</span>
+                      <ExternalLink className="h-2.5 w-2.5" />
+                    </a>
+                  ))}
+                  {leader.phones[0] ? (
+                    <a
+                      href={telHref(leader.phones[0])}
+                      className="font-medium text-[var(--text)] hover:text-[var(--c-link)] hover:underline"
+                    >
+                      {leader.phones[0]}
+                    </a>
+                  ) : null}
+                  {leader.emails[0] ? (
+                    <a
+                      href={`mailto:${leader.emails[0]}`}
+                      className="font-medium text-[var(--text)] hover:text-[var(--c-link)] hover:underline"
+                    >
+                      {leader.emails[0]}
+                    </a>
+                  ) : null}
+                  {fallbackChannel ? (
+                    <a
+                      href={getMessengerHref(fallbackChannel, leader.telegram_contacts)}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 text-[var(--text-muted)] hover:underline"
+                    >
+                      <span>{messengerLabel(fallbackChannel, leader.telegram_contacts)}</span>
+                      <ExternalLink className="h-2.5 w-2.5" />
+                    </a>
+                  ) : null}
+                </div>
+              </li>
+            ) : null}
           </ul>
 
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[var(--text-muted)]">

@@ -6,7 +6,9 @@ import {
   DADATA_STATUS_LABELS,
   SUPPLIER_TYPE_LABELS,
   formatAgeYears,
+  getMessengerHref,
   messengerLabel,
+  sortMessengersByReachability,
   telHref,
 } from "../utils";
 
@@ -292,19 +294,21 @@ export function CompareModal({
                           </a>
                         </div>
                       ) : null}
-                      {s.messengers[0] ? (
-                        <div>
-                          <a
-                            href={s.messengers[0]}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-flex items-center gap-1 text-[var(--c-link)] hover:underline"
-                          >
-                            <span>{messengerLabel(s.messengers[0], s.telegram_contacts)}</span>
-                            <ExternalLink className="h-2.5 w-2.5" />
-                          </a>
-                        </div>
-                      ) : null}
+                      {sortMessengersByReachability(s.messengers, s.telegram_contacts)
+                        .slice(0, 2)
+                        .map((m) => (
+                          <div key={m}>
+                            <a
+                              href={getMessengerHref(m, s.telegram_contacts)}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 text-[var(--c-link)] hover:underline"
+                            >
+                              <span>{messengerLabel(m, s.telegram_contacts)}</span>
+                              <ExternalLink className="h-2.5 w-2.5" />
+                            </a>
+                          </div>
+                        ))}
                       {!s.phones[0] && !s.emails[0] && !s.messengers[0] ? (
                         <span className="text-[var(--text-dim)]">Нет прямых контактов</span>
                       ) : null}

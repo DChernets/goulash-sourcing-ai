@@ -26,8 +26,33 @@ SCHEMA_SQL = """
 PRAGMA journal_mode = WAL;
 PRAGMA foreign_keys = ON;
 
+CREATE TABLE IF NOT EXISTS users (
+    id TEXT PRIMARY KEY,
+    username TEXT NOT NULL UNIQUE,
+    display_name TEXT NOT NULL,
+    password_hash TEXT NOT NULL,
+    is_active INTEGER NOT NULL DEFAULT 1,
+    is_admin INTEGER NOT NULL DEFAULT 0,
+    is_demo INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+    token_hash TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    ip TEXT NOT NULL DEFAULT '',
+    user_agent TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_sessions_user
+    ON sessions(user_id);
+
 CREATE TABLE IF NOT EXISTS searches (
     id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL DEFAULT '',
     category TEXT NOT NULL,
     city TEXT NOT NULL,
     requirements_json TEXT NOT NULL,
@@ -100,10 +125,257 @@ class Database:
             yield conn
 
     async def init_db(self) -> None:
-        """Create parent folder and initialize tables and indexes."""
+        """Create tables, migrate legacy searches to user_id, and ensure demo account."""
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         async with self._connect() as conn:
             await conn.executescript(SCHEMA_SQL)
+            cursor = await conn.execute("PRAGMA table_info(searches)")
+            cols = {row["name"] for row in await cursor.fetchall()}
+            if "user_id" not in cols:
+                await conn.execute(
+                    "ALTER TABLE searches ADD COLUMN user_id TEXT NOT NULL DEFAULT ''"
+                )
+            await conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_searches_user_created "
+                "ON searches(user_id, created_at DESC)"
+            )
+            await conn.commit()
+
+        demo = await self.ensure_demo_user()
+        async with self._connect() as conn:
+            await conn.execute(
+                "UPDATE searches SET user_id = ? WHERE user_id = ''",
+                (demo["id"],),
+            )
+            await conn.commit()
+
+    @staticmethod
+    def _row_to_user(row: aiosqlite.Row | None) -> dict[str, Any] | None:
+        if not row:
+            return None
+        return {
+            "id": row["id"],
+            "username": row["username"],
+            "display_name": row["display_name"],
+            "password_hash": row["password_hash"],
+            "is_active": bool(row["is_active"]),
+            "is_admin": bool(row["is_admin"]),
+            "is_demo": bool(row["is_demo"]),
+            "created_at": row["created_at"],
+        }
+
+    async def ensure_demo_user(
+        self,
+        username: str = "demo",
+        display_name: str = "Демо (HoReCa)",
+    ) -> dict[str, Any]:
+        """Ensure a shared active demo user exists and return its record."""
+        existing = await self.get_user_by_username(username)
+        if existing:
+            return existing
+        from backend.auth import generate_password, hash_password
+
+        return await self.create_user(
+            username=username,
+            display_name=display_name,
+            password_hash=hash_password(generate_password()),
+            is_admin=False,
+            is_demo=True,
+        )
+
+    async def ensure_admin_user(
+        self,
+        username: str,
+        display_name: str,
+        password_hash: str,
+    ) -> dict[str, Any]:
+        """Ensure an active admin user exists (updates role/password if already present)."""
+        existing = await self.get_user_by_username(username)
+        if existing:
+            async with self._connect() as conn:
+                await conn.execute(
+                    "UPDATE users SET is_admin = 1, is_active = 1, password_hash = ? WHERE id = ?",
+                    (password_hash, existing["id"]),
+                )
+                await conn.commit()
+            updated = await self.get_user_by_id(existing["id"])
+            assert updated is not None
+            return updated
+        return await self.create_user(
+            username=username,
+            display_name=display_name,
+            password_hash=password_hash,
+            is_admin=True,
+            is_demo=False,
+        )
+
+    async def create_user(
+        self,
+        username: str,
+        display_name: str,
+        password_hash: str,
+        is_admin: bool = False,
+        is_demo: bool = False,
+    ) -> dict[str, Any]:
+        """Insert a new user and return the created record."""
+        uid = uuid.uuid4().hex[:12]
+        now = utcnow().isoformat()
+        async with self._connect() as conn:
+            await conn.execute(
+                """
+                INSERT INTO users (
+                    id, username, display_name, password_hash,
+                    is_active, is_admin, is_demo, created_at
+                ) VALUES (?, ?, ?, ?, 1, ?, ?, ?)
+                """,
+                (
+                    uid,
+                    username.strip().lower(),
+                    display_name.strip() or username,
+                    password_hash,
+                    1 if is_admin else 0,
+                    1 if is_demo else 0,
+                    now,
+                ),
+            )
+            await conn.commit()
+        user = await self.get_user_by_id(uid)
+        assert user is not None
+        return user
+
+    async def get_user_by_username(self, username: str) -> dict[str, Any] | None:
+        """Fetch user row by normalized lowercase username."""
+        async with self._connect() as conn:
+            cursor = await conn.execute(
+                "SELECT * FROM users WHERE username = ?",
+                (username.strip().lower(),),
+            )
+            row = await cursor.fetchone()
+        return self._row_to_user(row)
+
+    async def get_user_by_id(self, user_id: str) -> dict[str, Any] | None:
+        """Fetch user row by user ID."""
+        async with self._connect() as conn:
+            cursor = await conn.execute("SELECT * FROM users WHERE id = ?", (user_id,))
+            row = await cursor.fetchone()
+        return self._row_to_user(row)
+
+    async def list_users(self) -> list[dict[str, Any]]:
+        """List all users along with their saved search counts."""
+        async with self._connect() as conn:
+            cursor = await conn.execute(
+                """
+                SELECT u.id, u.username, u.display_name, u.is_active,
+                       u.is_admin, u.is_demo, u.created_at,
+                       COUNT(s.id) AS searches_count
+                FROM users u
+                LEFT JOIN searches s ON s.user_id = u.id
+                GROUP BY u.id
+                ORDER BY u.is_admin DESC, u.is_demo DESC, u.created_at DESC
+                """
+            )
+            rows = await cursor.fetchall()
+        return [
+            {
+                "id": row["id"],
+                "username": row["username"],
+                "display_name": row["display_name"],
+                "is_active": bool(row["is_active"]),
+                "is_admin": bool(row["is_admin"]),
+                "is_demo": bool(row["is_demo"]),
+                "searches_count": row["searches_count"] or 0,
+                "created_at": row["created_at"],
+            }
+            for row in rows
+        ]
+
+    async def set_user_active(self, user_id: str, is_active: bool) -> None:
+        """Activate or deactivate user; revokes active sessions on deactivation."""
+        async with self._connect() as conn:
+            await conn.execute(
+                "UPDATE users SET is_active = ? WHERE id = ?",
+                (1 if is_active else 0, user_id),
+            )
+            if not is_active:
+                await conn.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+            await conn.commit()
+
+    async def set_user_password(
+        self,
+        user_id: str,
+        password_hash: str,
+        keep_token_hash: str | None = None,
+    ) -> None:
+        """Update password hash and revoke old sessions (optionally keeping current one)."""
+        async with self._connect() as conn:
+            await conn.execute(
+                "UPDATE users SET password_hash = ? WHERE id = ?",
+                (password_hash, user_id),
+            )
+            if keep_token_hash:
+                await conn.execute(
+                    "DELETE FROM sessions WHERE user_id = ? AND token_hash != ?",
+                    (user_id, keep_token_hash),
+                )
+            else:
+                await conn.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+            await conn.commit()
+
+    async def delete_user(self, user_id: str) -> bool:
+        """Delete user, sessions, and owned searches."""
+        async with self._connect() as conn:
+            await conn.execute("DELETE FROM searches WHERE user_id = ?", (user_id,))
+            cur = await conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
+            await conn.commit()
+            return cur.rowcount > 0
+
+    async def create_session(
+        self,
+        token_hash_val: str,
+        user_id: str,
+        expires_at: str,
+        ip: str = "",
+        user_agent: str = "",
+    ) -> None:
+        """Persist a hashed session token with expiry."""
+        now = utcnow().isoformat()
+        async with self._connect() as conn:
+            await conn.execute(
+                """
+                INSERT INTO sessions (token_hash, user_id, expires_at, ip, user_agent, created_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (token_hash_val, user_id, expires_at, ip[:64], user_agent[:255], now),
+            )
+            await conn.commit()
+
+    async def get_session_user(self, token_hash_val: str) -> dict[str, Any] | None:
+        """Return active user for valid non-expired session token hash, else None."""
+        async with self._connect() as conn:
+            cursor = await conn.execute(
+                """
+                SELECT u.*, s.expires_at
+                FROM sessions s
+                JOIN users u ON u.id = s.user_id
+                WHERE s.token_hash = ?
+                """,
+                (token_hash_val,),
+            )
+            row = await cursor.fetchone()
+            if not row:
+                return None
+            expires_at = datetime.fromisoformat(row["expires_at"])
+            exp_utc = expires_at if expires_at.tzinfo else expires_at.replace(tzinfo=UTC)
+            if exp_utc <= utcnow() or not bool(row["is_active"]):
+                await conn.execute("DELETE FROM sessions WHERE token_hash = ?", (token_hash_val,))
+                await conn.commit()
+                return None
+        return self._row_to_user(row)
+
+    async def delete_session(self, token_hash_val: str) -> None:
+        """Invalidate a session by token hash."""
+        async with self._connect() as conn:
+            await conn.execute("DELETE FROM sessions WHERE token_hash = ?", (token_hash_val,))
             await conn.commit()
 
     async def create_search(
@@ -114,6 +386,7 @@ class Database:
         sources: list[SourceType],
         is_preset: bool = False,
         search_id: str | None = None,
+        user_id: str = "",
     ) -> str:
         """Insert a new search row in pending state and return its ID."""
         sid = search_id or uuid.uuid4().hex[:12]
@@ -122,12 +395,13 @@ class Database:
             await conn.execute(
                 """
                 INSERT INTO searches (
-                    id, category, city, requirements_json, sources_json,
+                    id, user_id, category, city, requirements_json, sources_json,
                     status, error_message, stats_json, created_at, completed_at, is_preset
-                ) VALUES (?, ?, ?, ?, ?, ?, NULL, '{}', ?, NULL, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, '{}', ?, NULL, ?)
                 """,
                 (
                     sid,
+                    user_id,
                     category,
                     city,
                     json.dumps(requirements, ensure_ascii=False),
@@ -178,9 +452,18 @@ class Database:
                 )
             await conn.commit()
 
-    async def reset_search_for_refresh(self, search_id: str) -> None:
+    async def reset_search_for_refresh(
+        self, search_id: str, user_id: str | None = None
+    ) -> bool:
         """Delete previous suppliers/comparisons and set search back to pending."""
         async with self._connect() as conn:
+            if user_id is not None:
+                cur = await conn.execute(
+                    "SELECT id FROM searches WHERE id = ? AND user_id = ?",
+                    (search_id, user_id),
+                )
+                if not await cur.fetchone():
+                    return False
             await conn.execute("DELETE FROM comparisons WHERE search_id = ?", (search_id,))
             await conn.execute("DELETE FROM suppliers WHERE search_id = ?", (search_id,))
             await conn.execute(
@@ -192,12 +475,17 @@ class Database:
                 (search_id,),
             )
             await conn.commit()
+        return True
 
-    async def list_searches(self, limit: int = 30) -> list[SearchSummaryResponse]:
-        """List recent searches with supplier counts and top score."""
+    async def list_searches(
+        self, user_id: str | None = None, limit: int = 30
+    ) -> list[SearchSummaryResponse]:
+        """List recent searches for a user (or all if user_id is None) with counts."""
+        where_clause = "WHERE s.user_id = ?" if user_id is not None else ""
+        params: tuple[Any, ...] = (user_id, limit) if user_id is not None else (limit,)
         async with self._connect() as conn:
             cursor = await conn.execute(
-                """
+                f"""
                 SELECT s.*,
                        COALESCE(
                            SUM(
@@ -218,11 +506,12 @@ class Database:
                        ) AS top_score
                 FROM searches s
                 LEFT JOIN suppliers sup ON sup.search_id = s.id
+                {where_clause}
                 GROUP BY s.id
                 ORDER BY s.is_preset DESC, s.created_at DESC
                 LIMIT ?
                 """,
-                (limit,),
+                params,
             )
             rows = await cursor.fetchall()
 
@@ -247,10 +536,18 @@ class Database:
             for row in rows
         ]
 
-    async def get_search(self, search_id: str) -> SearchDetailResponse | None:
+    async def get_search(
+        self, search_id: str, user_id: str | None = None
+    ) -> SearchDetailResponse | None:
         """Fetch full search metadata, suppliers sorted by score, and saved comparisons."""
         async with self._connect() as conn:
-            cursor = await conn.execute("SELECT * FROM searches WHERE id = ?", (search_id,))
+            if user_id is not None:
+                cursor = await conn.execute(
+                    "SELECT * FROM searches WHERE id = ? AND user_id = ?",
+                    (search_id, user_id),
+                )
+            else:
+                cursor = await conn.execute("SELECT * FROM searches WHERE id = ?", (search_id,))
             row = await cursor.fetchone()
         if not row:
             return None
@@ -330,9 +627,10 @@ class Database:
         supplier_id: str,
         status: SupplierStatus | None = None,
         notes: str | None = None,
+        user_id: str | None = None,
     ) -> SupplierCard | None:
         """Update buyer workflow status and/or notes on a supplier."""
-        existing = await self.get_supplier(supplier_id)
+        existing = await self.get_supplier(supplier_id, user_id=user_id)
         if not existing:
             return None
 
@@ -352,12 +650,25 @@ class Database:
                 (new_status, new_notes, existing.model_dump_json(), now, supplier_id),
             )
             await conn.commit()
-        return await self.get_supplier(supplier_id)
+        return await self.get_supplier(supplier_id, user_id=user_id)
 
-    async def get_supplier(self, supplier_id: str) -> SupplierCard | None:
-        """Return a single supplier card by ID."""
+    async def get_supplier(
+        self, supplier_id: str, user_id: str | None = None
+    ) -> SupplierCard | None:
+        """Return a single supplier card by ID (scoped by user_id when provided)."""
         async with self._connect() as conn:
-            cursor = await conn.execute("SELECT * FROM suppliers WHERE id = ?", (supplier_id,))
+            if user_id is not None:
+                cursor = await conn.execute(
+                    """
+                    SELECT sup.*
+                    FROM suppliers sup
+                    JOIN searches s ON s.id = sup.search_id
+                    WHERE sup.id = ? AND s.user_id = ?
+                    """,
+                    (supplier_id, user_id),
+                )
+            else:
+                cursor = await conn.execute("SELECT * FROM suppliers WHERE id = ?", (supplier_id,))
             row = await cursor.fetchone()
         if not row:
             return None

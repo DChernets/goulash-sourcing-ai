@@ -20,7 +20,10 @@ import {
   SUPPLIER_TYPE_LABELS,
   formatAgeYears,
   formatRuDate,
+  getMessengerHref,
+  getTelegramContactInfo,
   messengerLabel,
+  sortMessengersByReachability,
   telHref,
 } from "../utils";
 
@@ -226,34 +229,45 @@ export function SupplierDrawer({
                   </button>
                 </div>
               ))}
-              {supplier.messengers.map((m) => (
-                <div
-                  key={m}
-                  className="flex items-center justify-between rounded-lg border border-[var(--card-border)] bg-[var(--surface)] px-3 py-2 text-xs"
-                >
-                  <a
-                    href={m}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1 truncate font-semibold text-[var(--c-link)] hover:underline"
-                  >
-                    <span className="truncate">{messengerLabel(m, supplier.telegram_contacts)}</span>
-                    <ExternalLink className="h-3 w-3 shrink-0" />
-                  </a>
-                  <button
-                    type="button"
-                    onClick={() => void copyText(m)}
-                    className="text-[var(--text-dim)] hover:text-[var(--text)]"
-                    title="Скопировать"
-                  >
-                    {copiedValue === m ? (
-                      <Check className="h-3.5 w-3.5 text-[var(--c-green)]" />
-                    ) : (
-                      <Copy className="h-3.5 w-3.5" />
-                    )}
-                  </button>
-                </div>
-              ))}
+              {sortMessengersByReachability(supplier.messengers, supplier.telegram_contacts).map(
+                (m) => {
+                  const tg = getTelegramContactInfo(m, supplier.telegram_contacts);
+                  const isChannel = Boolean(tg && !tg.canDm);
+                  const href = getMessengerHref(m, supplier.telegram_contacts);
+                  return (
+                    <div
+                      key={m}
+                      className="flex items-center justify-between rounded-lg border border-[var(--card-border)] bg-[var(--surface)] px-3 py-2 text-xs"
+                    >
+                      <a
+                        href={href}
+                        target="_blank"
+                        rel="noreferrer"
+                        className={`inline-flex items-center gap-1 truncate font-semibold hover:underline ${
+                          isChannel ? "text-[var(--text-muted)]" : "text-[var(--c-link)]"
+                        }`}
+                      >
+                        <span className="truncate">
+                          {messengerLabel(m, supplier.telegram_contacts, true)}
+                        </span>
+                        <ExternalLink className="h-3 w-3 shrink-0" />
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => void copyText(href)}
+                        className="text-[var(--text-dim)] hover:text-[var(--text)]"
+                        title="Скопировать"
+                      >
+                        {copiedValue === href ? (
+                          <Check className="h-3.5 w-3.5 text-[var(--c-green)]" />
+                        ) : (
+                          <Copy className="h-3.5 w-3.5" />
+                        )}
+                      </button>
+                    </div>
+                  );
+                },
+              )}
             </div>
             {supplier.phones.length === 0 &&
             supplier.emails.length === 0 &&

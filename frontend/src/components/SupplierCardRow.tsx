@@ -17,8 +17,10 @@ import {
   SUPPLIER_TYPE_LABELS,
   cleanRepeatedWords,
   formatAgeYears,
+  getMessengerHref,
   getTelegramContactInfo,
   messengerLabel,
+  sortMessengersByReachability,
   telHref,
 } from "../utils";
 import { ScoreBreakdownPopover } from "./ScoreBreakdownPopover";
@@ -54,10 +56,11 @@ export function SupplierCardRow({
   const isRiskyEntity =
     dd && (dd.status === "LIQUIDATING" || dd.status === "LIQUIDATED" || dd.status === "BANKRUPT");
   const verifiedQuotesCount = supplier.evidence_quotes.filter((q) => q.verified).length;
-  const firstMessenger = supplier.messengers[0] || null;
-  const firstTg = firstMessenger
-    ? getTelegramContactInfo(firstMessenger, supplier.telegram_contacts)
-    : null;
+  const sortedMessengers = sortMessengersByReachability(
+    supplier.messengers,
+    supplier.telegram_contacts,
+  );
+  const directOrTopMessengers = sortedMessengers.slice(0, 3);
 
   return (
     <article
@@ -192,9 +195,14 @@ export function SupplierCardRow({
                 {supplier.phones[0]}
               </a>
               {supplier.phones.length > 1 ? (
-                <span className="text-[11px] text-[var(--text-dim)]">
+                <button
+                  type="button"
+                  onClick={() => onOpenDetails(supplier)}
+                  className="text-[11px] font-medium text-[var(--text-dim)] hover:text-[var(--c-link)] hover:underline"
+                  title="Показать все телефоны"
+                >
                   +{supplier.phones.length - 1}
-                </span>
+                </button>
               ) : null}
             </div>
           ) : null}
@@ -207,29 +215,43 @@ export function SupplierCardRow({
               >
                 {supplier.emails[0]}
               </a>
+              {supplier.emails.length > 1 ? (
+                <button
+                  type="button"
+                  onClick={() => onOpenDetails(supplier)}
+                  className="text-[11px] font-medium text-[var(--text-dim)] hover:text-[var(--c-link)] hover:underline"
+                  title="Показать все email"
+                >
+                  +{supplier.emails.length - 1}
+                </button>
+              ) : null}
             </div>
           ) : null}
-          {firstMessenger ? (
-            <div className="flex items-center gap-1.5">
-              <MessageSquare className="h-3.5 w-3.5 shrink-0 text-[var(--text-dim)]" />
-              <a
-                href={firstMessenger}
-                target="_blank"
-                rel="noreferrer"
-                title={firstTg?.title || undefined}
-                className={`inline-flex items-center gap-1 truncate hover:underline ${
-                  firstTg && !firstTg.canDm
-                    ? "text-[var(--text-muted)]"
-                    : "font-medium text-[var(--c-link)]"
-                }`}
-              >
-                <span className="truncate">
-                  {messengerLabel(firstMessenger, supplier.telegram_contacts)}
-                </span>
-                <ExternalLink className="h-2.5 w-2.5 shrink-0" />
-              </a>
-            </div>
-          ) : null}
+          {directOrTopMessengers.map((m) => {
+            const tg = getTelegramContactInfo(m, supplier.telegram_contacts);
+            const isReadOnlyChannel = Boolean(tg && !tg.canDm);
+            return (
+              <div key={m} className="flex items-center gap-1.5">
+                <MessageSquare className="h-3.5 w-3.5 shrink-0 text-[var(--text-dim)]" />
+                <a
+                  href={getMessengerHref(m, supplier.telegram_contacts)}
+                  target="_blank"
+                  rel="noreferrer"
+                  title={tg?.title || undefined}
+                  className={`inline-flex items-center gap-1 truncate hover:underline ${
+                    isReadOnlyChannel
+                      ? "text-[var(--text-muted)]"
+                      : "font-medium text-[var(--c-link)]"
+                  }`}
+                >
+                  <span className="truncate">
+                    {messengerLabel(m, supplier.telegram_contacts)}
+                  </span>
+                  <ExternalLink className="h-2.5 w-2.5 shrink-0" />
+                </a>
+              </div>
+            );
+          })}
           {supplier.phones.length === 0 &&
           supplier.emails.length === 0 &&
           supplier.messengers.length === 0 ? (

@@ -2,9 +2,7 @@ import type { ScoreComponent, SupplierCard } from "./types";
 import {
   SUPPLIER_TYPE_LABELS,
   formatAgeYears,
-  getTelegramContactInfo,
   hasDirectMessengerContact,
-  isWhatsAppUrl,
   truncateText,
 } from "./utils";
 
@@ -178,25 +176,7 @@ function buildReasonsForSupplier(s: SupplierCard): string[] {
     reasons.push(terms.join(" · "));
   }
 
-  const contacts: string[] = [];
-  for (const m of s.messengers) {
-    if (isWhatsAppUrl(m)) {
-      contacts.push("WhatsApp");
-      break;
-    }
-    const tg = getTelegramContactInfo(m, s.telegram_contacts);
-    if (tg?.canDm) {
-      contacts.push(`${tg.kindLabel} (@${tg.handle})`);
-      break;
-    }
-  }
-  if (s.phones.length > 0) contacts.push(s.phones[0]);
-  if (s.emails.length > 0) contacts.push(s.emails[0]);
-  if (contacts.length > 0) {
-    reasons.push(`Связь: ${contacts.slice(0, 3).join(", ")}`);
-  }
-
-  return reasons.slice(0, 3);
+  return reasons.slice(0, 2);
 }
 
 function buildVerifyNext(s: SupplierCard): string {

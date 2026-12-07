@@ -183,3 +183,24 @@ export interface RfqResponse {
   message: string;
   missing_fields: string[];
 }
+
+export interface AuthUser {
+  id: string;
+  username: string;
+  display_name: string;
+  is_admin: boolean;
+  is_demo: boolean;
+}
+
+export interface AuthMeResponse {
+  authenticated: boolean;
+  user: AuthUser | null;
+  demo_enabled: boolean;
+  min_password_len: number;
+}
+
+export interface AdminUserItem extends AuthUser {
+  is_active: boolean;
+  searches_count: number;
+  created_at: string;
+}

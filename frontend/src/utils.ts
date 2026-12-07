@@ -130,22 +130,80 @@ export function getTelegramContactInfo(
   };
 }
 
+export function isWhatsAppUrl(url: string): boolean {
+  const low = url.toLowerCase();
+  return low.includes("wa.me/") || low.includes("whatsapp");
+}
+
+export function extractWhatsAppPhone(url: string): string | null {
+  const m = url.match(/wa\.me\/(\d{7,15})/i);
+  if (m) return m[1];
+  const qp = url.match(/[?&]phone=(\d{7,15})/i);
+  if (qp) return qp[1];
+  return null;
+}
+
+export function formatWhatsAppPhone(digits: string): string {
+  if (digits.length === 11 && (digits.startsWith("7") || digits.startsWith("8"))) {
+    return `+7 (${digits.slice(1, 4)}) ${digits.slice(4, 7)}-${digits.slice(7, 9)}-${digits.slice(9, 11)}`;
+  }
+  return `+${digits}`;
+}
+
+export function normalizeWhatsAppUrl(url: string, text?: string): string {
+  const digits = extractWhatsAppPhone(url);
+  if (!digits) return url;
+  const base = `https://wa.me/${digits}`;
+  if (text) {
+    return `${base}?text=${encodeURIComponent(text.slice(0, 1200))}`;
+  }
+  return base;
+}
+
+export function getMessengerHref(
+  url: string,
+  verifiedContacts?: VerifiedTelegramContact[],
+): string {
+  if (isWhatsAppUrl(url)) {
+    return normalizeWhatsAppUrl(url);
+  }
+  const tg = getTelegramContactInfo(url, verifiedContacts);
+  if (tg) return tg.openUrl;
+  return url;
+}
+
 export function messengerLabel(
   url: string,
   verifiedContacts?: VerifiedTelegramContact[],
+  withWaNumber = false,
 ): string {
   const tg = getTelegramContactInfo(url, verifiedContacts);
   if (tg) {
     return `${tg.kindLabel}: @${tg.handle}`;
   }
-  const low = url.toLowerCase();
-  if (low.includes("wa.me/") || low.includes("whatsapp")) return "WhatsApp";
+  if (isWhatsAppUrl(url)) {
+    const digits = extractWhatsAppPhone(url);
+    return withWaNumber && digits ? `WhatsApp · ${formatWhatsAppPhone(digits)}` : "WhatsApp";
+  }
   return url;
 }
 
-export function isWhatsAppUrl(url: string): boolean {
-  const low = url.toLowerCase();
-  return low.includes("wa.me/") || low.includes("whatsapp");
+export function sortMessengersByReachability(
+  messengers: string[],
+  verifiedContacts?: VerifiedTelegramContact[],
+): string[] {
+  const scoreOf = (u: string): number => {
+    const tg = getTelegramContactInfo(u, verifiedContacts);
+    if (tg) {
+      if (tg.kind === "person") return 4;
+      if (tg.kind === "bot") return 2;
+      if (tg.kind === "unknown") return 1;
+      return 0;
+    }
+    if (isWhatsAppUrl(u)) return 3;
+    return 1;
+  };
+  return [...messengers].sort((a, b) => scoreOf(b) - scoreOf(a));
 }
 
 export function hasDirectMessengerContact(supplier: SupplierCard): boolean {
@@ -157,28 +215,13 @@ export function hasDirectMessengerContact(supplier: SupplierCard): boolean {
 }
 
 export function pickPreferredMessenger(supplier: SupplierCard): string {
-  if (supplier.messengers.length === 0) return "";
-  const ranked = [...supplier.messengers].sort((a, b) => {
-    const scoreOf = (u: string): number => {
-      const tg = getTelegramContactInfo(u, supplier.telegram_contacts);
-      if (tg) {
-        if (tg.kind === "person") return 4;
-        if (tg.kind === "bot") return 2;
-        if (tg.kind === "unknown") return 1;
-        return 0; // channel / group
-      }
-      if (isWhatsAppUrl(u)) return 3;
-      return 1;
-    };
-    return scoreOf(b) - scoreOf(a);
-  });
-  return ranked[0] || "";
+  return sortMessengersByReachability(supplier.messengers, supplier.telegram_contacts)[0] || "";
 }
 
 export function buildWhatsAppSendUrl(url: string, text: string): string | null {
-  const m = url.match(/wa\.me\/(\d{7,15})/i);
-  if (!m) return null;
-  return `https://wa.me/${m[1]}?text=${encodeURIComponent(text.slice(0, 1200))}`;
+  const digits = extractWhatsAppPhone(url);
+  if (!digits) return null;
+  return `https://wa.me/${digits}?text=${encodeURIComponent(text.slice(0, 1200))}`;
 }
 
 export function buildMailtoUrl(email: string, subject: string, body: string): string {

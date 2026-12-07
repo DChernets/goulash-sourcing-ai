@@ -62,6 +62,7 @@ async def create_search(payload: SearchCreateRequest, request: Request):
     """Create and run a supplier search (either async with SSE or synchronous)."""
     db = request.app.state.db
     orchestrator = request.app.state.orchestrator
+    user_id = request.state.user["id"]
 
     sources = list(dict.fromkeys(payload.sources or ["web"]))
     search_id = await db.create_search(
@@ -69,6 +70,7 @@ async def create_search(payload: SearchCreateRequest, request: Request):
         city=payload.city.strip(),
         requirements=[r.strip() for r in payload.requirements if r.strip()],
         sources=sources,
+        user_id=user_id,
     )
 
     if payload.sync:
@@ -79,7 +81,7 @@ async def create_search(payload: SearchCreateRequest, request: Request):
             requirements=[r.strip() for r in payload.requirements if r.strip()],
             sources=sources,
         )
-        detail = await db.get_search(search_id)
+        detail = await db.get_search(search_id, user_id=user_id)
         if not detail:
             raise HTTPException(status_code=500, detail="Search disappeared after run")
         return detail
@@ -94,7 +96,7 @@ async def create_search(payload: SearchCreateRequest, request: Request):
             sources=sources,
         ),
     )
-    detail = await db.get_search(search_id)
+    detail = await db.get_search(search_id, user_id=user_id)
     assert detail is not None
     return SearchSummaryResponse(
         id=detail.id,
@@ -115,16 +117,18 @@ async def create_search(payload: SearchCreateRequest, request: Request):
 
 @router.get("/api/searches", response_model=list[SearchSummaryResponse])
 async def list_searches(request: Request, limit: int = 30) -> list[SearchSummaryResponse]:
-    """List saved and recent supplier searches."""
+    """List saved and recent supplier searches belonging to the signed-in account."""
     db = request.app.state.db
-    return await db.list_searches(limit=min(max(limit, 1), 100))
+    user_id = request.state.user["id"]
+    return await db.list_searches(user_id=user_id, limit=min(max(limit, 1), 100))
 
 
 @router.get("/api/searches/{search_id}", response_model=SearchDetailResponse)
 async def get_search(search_id: str, request: Request) -> SearchDetailResponse:
     """Fetch full details and ranked suppliers for one search."""
     db = request.app.state.db
-    detail = await db.get_search(search_id)
+    user_id = request.state.user["id"]
+    detail = await db.get_search(search_id, user_id=user_id)
     if not detail:
         raise HTTPException(status_code=404, detail="Search not found")
     return detail
@@ -135,8 +139,9 @@ async def stream_search_progress(search_id: str, request: Request) -> StreamingR
     """Stream real-time SSE progress events for a running or completed search."""
     db = request.app.state.db
     bus = request.app.state.progress_bus
+    user_id = request.state.user["id"]
 
-    detail = await db.get_search(search_id)
+    detail = await db.get_search(search_id, user_id=user_id)
     if not detail:
         raise HTTPException(status_code=404, detail="Search not found")
 
@@ -203,11 +208,12 @@ async def refresh_search(search_id: str, request: Request) -> SearchSummaryRespo
     """Clear cached cards for a search and re-run discovery + enrichment."""
     db = request.app.state.db
     orchestrator = request.app.state.orchestrator
-    existing = await db.get_search(search_id)
+    user_id = request.state.user["id"]
+    existing = await db.get_search(search_id, user_id=user_id)
     if not existing:
         raise HTTPException(status_code=404, detail="Search not found")
 
-    await db.reset_search_for_refresh(search_id)
+    await db.reset_search_for_refresh(search_id, user_id=user_id)
     _track_task(
         request,
         orchestrator.run_search(
@@ -218,7 +224,7 @@ async def refresh_search(search_id: str, request: Request) -> SearchSummaryRespo
             sources=existing.sources,
         ),
     )
-    updated = await db.get_search(search_id)
+    updated = await db.get_search(search_id, user_id=user_id)
     assert updated is not None
     return SearchSummaryResponse(
         id=updated.id,
@@ -241,7 +247,8 @@ async def refresh_search(search_id: str, request: Request) -> SearchSummaryRespo
 async def export_search_csv(search_id: str, request: Request) -> Response:
     """Export all suppliers from a search as UTF-8-SIG CSV for Excel."""
     db = request.app.state.db
-    detail = await db.get_search(search_id)
+    user_id = request.state.user["id"]
+    detail = await db.get_search(search_id, user_id=user_id)
     if not detail:
         raise HTTPException(status_code=404, detail="Search not found")
 
@@ -309,7 +316,8 @@ async def export_search_csv(search_id: str, request: Request) -> Response:
 async def get_supplier(supplier_id: str, request: Request) -> SupplierCard:
     """Get a single supplier card."""
     db = request.app.state.db
-    card = await db.get_supplier(supplier_id)
+    user_id = request.state.user["id"]
+    card = await db.get_supplier(supplier_id, user_id=user_id)
     if not card:
         raise HTTPException(status_code=404, detail="Supplier not found")
     return card
@@ -321,10 +329,12 @@ async def patch_supplier(
 ) -> SupplierCard:
     """Update supplier buyer workflow status and/or personal notes."""
     db = request.app.state.db
+    user_id = request.state.user["id"]
     updated = await db.patch_supplier_meta(
         supplier_id=supplier_id,
         status=payload.status,
         notes=payload.notes,
+        user_id=user_id,
     )
     if not updated:
         raise HTTPException(status_code=404, detail="Supplier not found")
@@ -334,7 +344,11 @@ async def patch_supplier(
 @router.post("/api/suppliers/{supplier_id}/refresh", response_model=SupplierCard)
 async def refresh_supplier(supplier_id: str, request: Request) -> SupplierCard:
     """Re-crawl, re-verify, and re-score one supplier card."""
+    db = request.app.state.db
     orchestrator = request.app.state.orchestrator
+    user_id = request.state.user["id"]
+    if not await db.get_supplier(supplier_id, user_id=user_id):
+        raise HTTPException(status_code=404, detail="Supplier not found")
     updated = await orchestrator.refresh_supplier(supplier_id)
     if not updated:
         raise HTTPException(status_code=404, detail="Supplier not found")
@@ -349,11 +363,12 @@ async def draft_supplier_rfq(
     db = request.app.state.db
     settings = request.app.state.settings
     genai_client = request.app.state.genai_client
+    user_id = request.state.user["id"]
 
-    card = await db.get_supplier(supplier_id)
+    card = await db.get_supplier(supplier_id, user_id=user_id)
     if not card:
         raise HTTPException(status_code=404, detail="Supplier not found")
-    search = await db.get_search(card.search_id)
+    search = await db.get_search(card.search_id, user_id=user_id)
     if not search:
         raise HTTPException(status_code=404, detail="Parent search not found")
 
@@ -379,6 +394,7 @@ async def compare_selected_suppliers(
     db = request.app.state.db
     settings = request.app.state.settings
     genai_client = request.app.state.genai_client
+    user_id = request.state.user["id"]
 
     unique_ids = list(dict.fromkeys(payload.supplier_ids))
     if len(unique_ids) < 2 or len(unique_ids) > 4:
@@ -386,7 +402,7 @@ async def compare_selected_suppliers(
 
     cards: list[SupplierCard] = []
     for sid in unique_ids:
-        card = await db.get_supplier(sid)
+        card = await db.get_supplier(sid, user_id=user_id)
         if not card:
             raise HTTPException(status_code=404, detail=f"Supplier {sid} not found")
         cards.append(card)
@@ -397,7 +413,7 @@ async def compare_selected_suppliers(
             status_code=400, detail="All compared suppliers must belong to the same search"
         )
     search_id = cards[0].search_id
-    search = await db.get_search(search_id)
+    search = await db.get_search(search_id, user_id=user_id)
     if not search:
         raise HTTPException(status_code=404, detail="Search not found")
 

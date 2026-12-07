@@ -1,25 +1,32 @@
 import {
   AlertCircle,
+  ArrowLeft,
   ChevronDown,
   ChevronUp,
+  Clock,
   Download,
+  Loader2,
   RefreshCw,
   Scale,
   SlidersHorizontal,
+  Sparkles,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   createSearch,
+  fetchAuthMe,
   fetchHealth,
   getExportCsvUrl,
   getSearch,
   listSearches,
+  logoutUser,
   patchSupplier,
   refreshSearch,
   refreshSupplier,
   subscribeSearchStream,
 } from "./api";
 import { ArchitectureModal } from "./components/ArchitectureModal";
+import { AuthScreen } from "./components/AuthScreen";
 import { CompareModal } from "./components/CompareModal";
 import { DecisionBanner } from "./components/DecisionBanner";
 import { Header } from "./components/Header";
@@ -28,6 +35,7 @@ import { SearchBar } from "./components/SearchBar";
 import { SearchProgress } from "./components/SearchProgress";
 import { SupplierCardRow } from "./components/SupplierCardRow";
 import { SupplierDrawer } from "./components/SupplierDrawer";
+import { UsersAdminModal } from "./components/UsersAdminModal";
 import {
   type BuyerPrefs,
   DEFAULT_BUYER_PREFS,
@@ -38,6 +46,7 @@ import {
 } from "./decision";
 import { type AppTheme, applyTheme, getSavedTheme } from "./themes";
 import type {
+  AuthUser,
   CompareResponse,
   HealthResponse,
   ProgressEvent,
@@ -47,17 +56,32 @@ import type {
   SupplierCard,
   SupplierStatus,
 } from "./types";
-import { humanizeFetchError } from "./utils";
+import { formatRuDate, humanizeFetchError } from "./utils";
 
 type TabKey = "all" | "egrul" | "price" | "moq" | "shortlist";
 type SourceFilterKey = "all" | "web" | "maps" | "b2b" | "sensor";
 type SortKey = "score" | "age" | "contacts";
 
+const STARTER_QUERIES = [
+  { category: "сыр моцарелла для пиццы оптом", city: "Екатеринбург" },
+  { category: "лосось охлаждённый оптом для ресторанов", city: "Москва" },
+  { category: "упаковка для доставки еды и суши оптом", city: "Москва" },
+];
+
 export function App() {
   const [theme, setTheme] = useState<AppTheme["key"]>(() => getSavedTheme());
+  const [authChecked, setAuthChecked] = useState(false);
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [demoEnabled, setDemoEnabled] = useState(true);
+  const [minPasswordLen, setMinPasswordLen] = useState(8);
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [searches, setSearches] = useState<SearchSummary[]>([]);
   const [activeSearch, setActiveSearch] = useState<SearchDetail | null>(null);
+  const [searchDraft, setSearchDraft] = useState<{
+    category: string;
+    city: string;
+    nonce: number;
+  } | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
 
@@ -83,6 +107,7 @@ export function App() {
   const [refreshingSupplierId, setRefreshingSupplierId] = useState<string | null>(null);
   const [rfqSupplier, setRfqSupplier] = useState<SupplierCard | null>(null);
   const [archOpen, setArchOpen] = useState(false);
+  const [adminOpen, setAdminOpen] = useState(false);
 
   useEffect(() => {
     applyTheme(theme);
@@ -125,25 +150,60 @@ export function App() {
       .then(setHealth)
       .catch(() => null);
 
-    void listSearches()
-      .then((items) => {
-        setSearches(items);
-        const firstDone =
-          items.find((s) => s.status === "completed" && s.suppliers_count > 0) || items[0];
-        if (firstDone) {
-          void loadSearchDetail(firstDone.id);
-        }
+    void fetchAuthMe()
+      .then((res) => {
+        setDemoEnabled(res.demo_enabled);
+        setMinPasswordLen(res.min_password_len);
+        setUser(res.authenticated ? res.user : null);
       })
-      .catch((err) => {
-        setErrorBanner(
-          err instanceof Error ? err.message : "Не удалось загрузить историю поисков",
-        );
-      });
+      .catch(() => setUser(null))
+      .finally(() => setAuthChecked(true));
 
     return () => {
       streamCleanupRef.current?.();
     };
   }, []);
+
+  useEffect(() => {
+    if (!user) {
+      setSearches([]);
+      setActiveSearch(null);
+      return;
+    }
+    setActiveSearch(null);
+    setErrorBanner(null);
+    setSearchDraft({ category: "", city: "Москва", nonce: Date.now() });
+    void listSearches()
+      .then(setSearches)
+      .catch((err) => {
+        setErrorBanner(
+          err instanceof Error ? err.message : "Не удалось загрузить историю поисков",
+        );
+      });
+  }, [user?.id]);
+
+  const handleNewSearch = () => {
+    setActiveSearch(null);
+    setCompareIds([]);
+    setDrawerSupplierId(null);
+    setRfqSupplier(null);
+    setErrorBanner(null);
+    setSearchDraft({ category: "", city: "Москва", nonce: Date.now() });
+  };
+
+  const handleLogout = async () => {
+    streamCleanupRef.current?.();
+    await logoutUser().catch(() => null);
+    setUser(null);
+    setSearches([]);
+    setActiveSearch(null);
+    setIsSearching(false);
+    setCompareIds([]);
+    setDrawerSupplierId(null);
+    setRfqSupplier(null);
+    setAdminOpen(false);
+    setErrorBanner(null);
+  };
 
   const attachStream = (searchId: string, category: string, city: string) => {
     streamCleanupRef.current?.();
@@ -333,13 +393,38 @@ export function App() {
   if (counts.b2b > 0) summaryBits.push(`${counts.b2b} в B2B`);
   if (counts.sensor > 0) summaryBits.push(`${counts.sensor} в Telegram`);
 
+  if (!authChecked) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[var(--bg)] text-xs text-[var(--text-muted)]">
+        <Loader2 className="mr-2 h-4 w-4 animate-spin text-[var(--primary)]" />
+        <span>Проверяем сессию...</span>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <AuthScreen
+        minPasswordLen={minPasswordLen}
+        demoEnabled={demoEnabled}
+        theme={theme}
+        onChangeTheme={setTheme}
+        onAuthenticated={(authedUser) => setUser(authedUser)}
+      />
+    );
+  }
+
   return (
     <div className="min-h-screen bg-[var(--bg)] pb-24 text-[var(--text)]">
       <Header
         health={health}
+        user={user}
         theme={theme}
         onChangeTheme={setTheme}
+        onNewSearch={handleNewSearch}
         onOpenArchitecture={() => setArchOpen(true)}
+        onOpenUsersAdmin={() => setAdminOpen(true)}
+        onLogout={() => void handleLogout()}
       />
 
       <main className="mx-auto max-w-6xl space-y-5 px-4 py-5 sm:px-6">
@@ -348,9 +433,93 @@ export function App() {
           activeSearchId={activeSearch?.id ?? null}
           isSearching={isSearching}
           health={health}
+          draft={searchDraft}
           onSubmitSearch={(payload) => void handleCreateSearch(payload)}
           onSelectSearch={(sid) => void loadSearchDetail(sid)}
         />
+
+        {!activeSearch && !isSearching && !loadingDetail ? (
+          searches.length > 0 ? (
+            <section className="space-y-3 pt-1">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="flex items-center gap-1.5 text-sm font-semibold text-[var(--text)]">
+                  <Clock className="h-4 w-4 text-[var(--text-dim)]" />
+                  <span>История ваших поисков ({searches.length})</span>
+                </h2>
+                <span className="text-xs text-[var(--text-dim)]">
+                  Или введите новый запрос выше
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                {searches.slice(0, 12).map((s) => (
+                  <button
+                    key={s.id}
+                    type="button"
+                    onClick={() => {
+                      setSearchDraft({
+                        category: s.category,
+                        city: s.city,
+                        nonce: Date.now(),
+                      });
+                      void loadSearchDetail(s.id);
+                    }}
+                    className="surface-card flex items-start justify-between gap-3 rounded-xl px-4 py-3 text-left transition hover:border-[var(--border-strong)]"
+                  >
+                    <div className="min-w-0">
+                      <div className="truncate text-sm font-semibold text-[var(--text)]">
+                        {s.category}
+                      </div>
+                      <div className="mt-0.5 text-xs text-[var(--text-muted)]">
+                        {s.city} · {formatRuDate(s.created_at)}
+                      </div>
+                    </div>
+                    <div className="shrink-0 text-right">
+                      <div className="mono-nums text-xs font-semibold text-[var(--c-link)]">
+                        {s.suppliers_count} пост.
+                      </div>
+                      {s.top_score !== null ? (
+                        <div className="mono-nums text-[11px] text-[var(--text-dim)]">
+                          топ {s.top_score}/100
+                        </div>
+                      ) : null}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </section>
+          ) : (
+            <section className="space-y-3 pt-1">
+              <div className="flex items-center gap-1.5 text-sm font-semibold text-[var(--text)]">
+                <Sparkles className="h-4 w-4 text-[var(--primary)]" />
+                <span>Начните первый поиск поставщиков</span>
+              </div>
+              <p className="text-xs text-[var(--text-muted)]">
+                Ваш аккаунт чистый — история поисков и контакты изолированы от других пользователей.
+                Введите категорию и город выше или выберите шаблон:
+              </p>
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                {STARTER_QUERIES.map((tpl) => (
+                  <button
+                    key={`${tpl.category}-${tpl.city}`}
+                    type="button"
+                    onClick={() =>
+                      setSearchDraft({
+                        category: tpl.category,
+                        city: tpl.city,
+                        nonce: Date.now(),
+                      })
+                    }
+                    className="surface-card rounded-xl px-4 py-3 text-left transition hover:border-[var(--primary-border)]"
+                  >
+                    <div className="text-xs font-semibold text-[var(--text)]">{tpl.category}</div>
+                    <div className="mt-1 text-[11px] text-[var(--text-muted)]">{tpl.city}</div>
+                  </button>
+                ))}
+              </div>
+            </section>
+          )
+        ) : null}
 
         {errorBanner ? (
           <div className="flex items-center gap-2 rounded-xl border border-[var(--badge-red-border)] bg-[var(--badge-red-bg)] px-4 py-3 text-xs font-medium text-[var(--c-red)]">
@@ -384,6 +553,14 @@ export function App() {
               </div>
 
               <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={handleNewSearch}
+                  className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-[var(--text-muted)] transition hover:bg-[var(--veil)] hover:text-[var(--text)]"
+                >
+                  <ArrowLeft className="h-3.5 w-3.5" />
+                  <span>Новый поиск</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => void handleRefreshActiveSearch()}
@@ -696,6 +873,7 @@ export function App() {
 
       <RfqModal
         supplier={rfqSupplier}
+        userId={user.id}
         searchCity={activeSearch?.city || "Москва"}
         defaultRequirements={activeSearch?.requirements || []}
         onClose={() => setRfqSupplier(null)}
@@ -719,6 +897,14 @@ export function App() {
       ) : null}
 
       <ArchitectureModal open={archOpen} onClose={() => setArchOpen(false)} />
+
+      {user.is_admin ? (
+        <UsersAdminModal
+          open={adminOpen}
+          currentUserId={user.id}
+          onClose={() => setAdminOpen(false)}
+        />
+      ) : null}
     </div>
   );
 }

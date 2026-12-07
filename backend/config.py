@@ -38,6 +38,12 @@ class Settings(BaseSettings):
     max_subpages_per_site: int = 4
     max_sensor_offers: int = 5
 
+    session_days: int = 30
+    cookie_secure: bool = False
+    admin_username: str = "admin"
+    admin_password: str = ""
+    demo_username: str = "demo"
+
     frontend_dist_dir: str = str(PROJECT_ROOT / "frontend" / "dist")
     host: str = "127.0.0.1"
     port: int = 8096
