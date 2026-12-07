@@ -31,21 +31,32 @@ export function Header({ health, onOpenArchitecture }: HeaderProps) {
 
         <div className="flex flex-wrap items-center gap-2">
           {health ? (
-            <div
-              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium ${
-                health.dadata_configured
-                  ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                  : "border-amber-200 bg-amber-50 text-amber-700"
-              }`}
-              title="Статус проверки контрагентов через DaData API"
-            >
-              {health.dadata_configured ? (
-                <CheckCircle2 className="h-3.5 w-3.5" />
-              ) : (
-                <ShieldAlert className="h-3.5 w-3.5" />
-              )}
-              <span>{health.dadata_configured ? "ЕГРЮЛ (DaData)" : "DaData откл."}</span>
-            </div>
+            <>
+              <div
+                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium ${
+                  health.dadata_configured
+                    ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                    : "border-amber-200 bg-amber-50 text-amber-700"
+                }`}
+                title="Статус проверки контрагентов через DaData API"
+              >
+                {health.dadata_configured ? (
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                ) : (
+                  <ShieldAlert className="h-3.5 w-3.5" />
+                )}
+                <span>{health.dadata_configured ? "ЕГРЮЛ (DaData)" : "DaData откл."}</span>
+              </div>
+              {health.sensor_configured ? (
+                <div
+                  className="inline-flex items-center gap-1.5 rounded-full border border-cyan-200 bg-cyan-50 px-2.5 py-1 text-xs font-medium text-cyan-800"
+                  title="Подключен мониторинг оптовых Telegram-чатов через Sensor"
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  <span>Telegram (Sensor)</span>
+                </div>
+              ) : null}
+            </>
           ) : null}
 
           <button

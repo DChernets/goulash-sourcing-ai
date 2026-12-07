@@ -1,6 +1,6 @@
-import { Clock, MapPin, PackageSearch, Search, Sparkles } from "lucide-react";
-import { type FormEvent, useState } from "react";
-import type { SearchSummary } from "../types";
+import { Clock, Globe, MapPin, PackageSearch, Search, Send, Sparkles } from "lucide-react";
+import { type FormEvent, useEffect, useState } from "react";
+import type { SearchSummary, SourceType } from "../types";
 
 const QUICK_REQUIREMENTS = [
   "доставка",
@@ -15,7 +15,13 @@ interface SearchBarProps {
   searches: SearchSummary[];
   activeSearchId: string | null;
   isSearching: boolean;
-  onSubmitSearch: (payload: { category: string; city: string; requirements: string[] }) => void;
+  sensorConfigured: boolean;
+  onSubmitSearch: (payload: {
+    category: string;
+    city: string;
+    requirements: string[];
+    sources: SourceType[];
+  }) => void;
   onSelectSearch: (searchId: string) => void;
 }
 
@@ -23,12 +29,21 @@ export function SearchBar({
   searches,
   activeSearchId,
   isSearching,
+  sensorConfigured,
   onSubmitSearch,
   onSelectSearch,
 }: SearchBarProps) {
   const [category, setCategory] = useState("");
   const [city, setCity] = useState("Москва");
   const [selectedReqs, setSelectedReqs] = useState<string[]>(["доставка"]);
+  const [selectedSources, setSelectedSources] = useState<SourceType[]>(["web"]);
+  const [userTouchedSources, setUserTouchedSources] = useState(false);
+
+  useEffect(() => {
+    if (sensorConfigured && !userTouchedSources) {
+      setSelectedSources(["web", "sensor"]);
+    }
+  }, [sensorConfigured, userTouchedSources]);
 
   const toggleReq = (req: string) => {
     setSelectedReqs((prev) =>
@@ -36,12 +51,28 @@ export function SearchBar({
     );
   };
 
+  const toggleSource = (src: SourceType) => {
+    setUserTouchedSources(true);
+    setSelectedSources((prev) => {
+      if (prev.includes(src)) {
+        if (prev.length === 1) return prev;
+        return prev.filter((s) => s !== src);
+      }
+      return [...prev, src];
+    });
+  };
+
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
     const cat = category.trim();
     const ct = city.trim();
     if (!cat || !ct || isSearching) return;
-    onSubmitSearch({ category: cat, city: ct, requirements: selectedReqs });
+    onSubmitSearch({
+      category: cat,
+      city: ct,
+      requirements: selectedReqs,
+      sources: selectedSources,
+    });
   };
 
   return (
@@ -100,25 +131,58 @@ export function SearchBar({
         </div>
       </form>
 
-      <div className="mt-3 flex flex-wrap items-center gap-1.5">
-        <span className="mr-1 text-xs text-slate-500">Требования:</span>
-        {QUICK_REQUIREMENTS.map((req) => {
-          const active = selectedReqs.includes(req);
-          return (
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="mr-1 text-xs text-slate-500">Требования:</span>
+          {QUICK_REQUIREMENTS.map((req) => {
+            const active = selectedReqs.includes(req);
+            return (
+              <button
+                key={req}
+                type="button"
+                onClick={() => toggleReq(req)}
+                className={`rounded-full border px-2.5 py-1 text-xs font-medium transition ${
+                  active
+                    ? "border-teal-600 bg-teal-50 text-teal-800"
+                    : "border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100"
+                }`}
+              >
+                {req}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="mr-1 text-xs text-slate-500">Источники:</span>
+          <button
+            type="button"
+            onClick={() => toggleSource("web")}
+            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium transition ${
+              selectedSources.includes("web")
+                ? "border-sky-600 bg-sky-50 text-sky-800"
+                : "border-slate-200 bg-white text-slate-500 hover:bg-slate-50"
+            }`}
+          >
+            <Globe className="h-3 w-3" />
+            <span>Web и сайты</span>
+          </button>
+
+          {sensorConfigured ? (
             <button
-              key={req}
               type="button"
-              onClick={() => toggleReq(req)}
-              className={`rounded-full border px-2.5 py-1 text-xs font-medium transition ${
-                active
-                  ? "border-teal-600 bg-teal-50 text-teal-800"
-                  : "border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100"
+              onClick={() => toggleSource("sensor")}
+              className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium transition ${
+                selectedSources.includes("sensor")
+                  ? "border-cyan-600 bg-cyan-50 text-cyan-800"
+                  : "border-slate-200 bg-white text-slate-500 hover:bg-slate-50"
               }`}
             >
-              {req}
+              <Send className="h-3 w-3" />
+              <span>Telegram (Sensor)</span>
             </button>
-          );
-        })}
+          ) : null}
+        </div>
       </div>
 
       {searches.length > 0 ? (

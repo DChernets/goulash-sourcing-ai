@@ -7,12 +7,12 @@ flowchart LR
     UI["React + TS + Tailwind SPA"] <-->|"REST + SSE progress"| API["FastAPI (Python 3.13)"]
     API --> Pipe["SearchOrchestrator"]
     Pipe --> C1["WebDiscoveryConnector<br/>Gemini Search Grounding"]
-    Pipe -.->|"Плагинный слот"| C2["SensorTelegramConnector<br/>Оптовые TG-чаты"]
+    Pipe --> C2["SensorTelegramConnector<br/>v_goulash_food_offers (16 TG-чатов)"]
     Pipe -.->|"Плагинный слот"| C3["2GIS / ERP прайсы"]
     C1 --> Crawl["Multi-page Crawler<br/>httpx + trafilatura + DOM"]
     Crawl --> Ext["Structured Extraction<br/>gemini-3.5-flash-lite"]
     Ext --> Val["Code Validators<br/>ИНН ФНС, цитаты, телефоны, дедуп"]
-    C2 -.-> Val
+    C2 --> Val
     Val --> DD["DaDataEnricher<br/>ЕГРЮЛ: статус, возраст, ОКВЭД"]
     DD --> Score["Deterministic Scorer (0-100)"]
     Score --> DB[("SQLite (WAL)<br/>searches, suppliers, comparisons")]
@@ -54,6 +54,6 @@ flowchart LR
 
 ## 5. Развитие под экосистему Goulash.tech
 
-1. **Telegram-сорсинг через Sensor (`SupplierConnector`):** подключение закрытых и полузакрытых оптовых чатов (рынки, импорт, локальный мелкий опт) через REST API платформы Sensor и смешивание с веб-выдачей с единым скорингом.
+1. **Telegram-сорсинг через Sensor (`backend/connectors/sensor_telegram.py`):** реализован через гибридную схему - Sensor в фоне мониторит 16 профильных оптовых и HoReCa TG-чатов, а Goulash обращается к изолированному read-only Postgres View `public.v_goulash_food_offers` (роль `goulash_reader` без доступа к таблицам сессий и других клиентов), отбирает продающие посты с цитатами и объединяет их с веб-выдачей в едином скоринге и DaData ЕГРЮЛ.
 2. **Геолокация и плечо доставки (2GIS / Яндекс Карты):** фильтр по времени доезда со склада поставщика до точек сети.
-3. **Интеграция с ERP Goulash (загрузка прайсов + авто-RFQ):** парсинг присланных XLS/PDF-прайсов и автоматическая отправка запросов КП в Telegram/почту с фиксацией истории в карточке поставщика.
+3. **Интеграция с ERP Goulash (загрузка прайсов + авто-RFQ через Sensor.Reach):** парсинг присланных XLS/PDF-прайсов и автоматическая отправка запросов КП в Telegram/почту с фиксацией истории в карточке поставщика.

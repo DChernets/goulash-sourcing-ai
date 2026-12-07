@@ -32,11 +32,12 @@ import type {
   ProgressEvent,
   SearchDetail,
   SearchSummary,
+  SourceType,
   SupplierCard,
   SupplierStatus,
 } from "./types";
 
-type FilterKey = "all" | "egrul" | "price" | "moq" | "docs" | "shortlist";
+type FilterKey = "all" | "sensor" | "egrul" | "price" | "moq" | "docs" | "shortlist";
 type SortKey = "score" | "age" | "contacts";
 
 export function App() {
@@ -128,6 +129,7 @@ export function App() {
     category: string;
     city: string;
     requirements: string[];
+    sources: SourceType[];
   }) => {
     try {
       setErrorBanner(null);
@@ -202,6 +204,7 @@ export function App() {
 
   const visibleSuppliers = useMemo(() => {
     const filtered = okSuppliers.filter((s) => {
+      if (filterKey === "sensor") return s.source_type === "sensor";
       if (filterKey === "egrul") return s.dadata !== null;
       if (filterKey === "price") return Boolean(s.price_info);
       if (filterKey === "moq") return Boolean(s.min_order);
@@ -236,6 +239,7 @@ export function App() {
   const filterCounts = useMemo(
     () => ({
       all: okSuppliers.length,
+      sensor: okSuppliers.filter((s) => s.source_type === "sensor").length,
       egrul: okSuppliers.filter((s) => s.dadata !== null).length,
       price: okSuppliers.filter((s) => Boolean(s.price_info)).length,
       moq: okSuppliers.filter((s) => Boolean(s.min_order)).length,
@@ -254,6 +258,7 @@ export function App() {
           searches={searches}
           activeSearchId={activeSearch?.id ?? null}
           isSearching={isSearching}
+          sensorConfigured={health?.sensor_configured ?? false}
           onSubmitSearch={(payload) => void handleCreateSearch(payload)}
           onSelectSearch={(sid) => void loadSearchDetail(sid)}
         />
@@ -284,6 +289,11 @@ export function App() {
                   <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-700 tabular-nums">
                     Найдено: {okSuppliers.length}
                   </span>
+                  {filterCounts.sensor > 0 ? (
+                    <span className="rounded-full bg-cyan-50 px-2.5 py-0.5 text-xs font-medium text-cyan-800 tabular-nums">
+                      Telegram: {filterCounts.sensor}
+                    </span>
+                  ) : null}
                   <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-700 tabular-nums">
                     ЕГРЮЛ: {filterCounts.egrul}
                   </span>
@@ -322,6 +332,12 @@ export function App() {
                   {(
                     [
                       ["all", `Все (${filterCounts.all})`],
+                      ...(filterCounts.sensor > 0
+                        ? ([["sensor", `Telegram · Sensor (${filterCounts.sensor})`]] as [
+                            FilterKey,
+                            string,
+                          ][])
+                        : []),
                       ["egrul", `С ЕГРЮЛ (${filterCounts.egrul})`],
                       ["price", `С ценой (${filterCounts.price})`],
                       ["moq", `С MOQ (${filterCounts.moq})`],

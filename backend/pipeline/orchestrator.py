@@ -14,6 +14,7 @@ from google import genai
 
 from backend.config import Settings
 from backend.connectors.base import RawCandidate
+from backend.connectors.sensor_telegram import SensorTelegramConnector
 from backend.connectors.web_discovery import WebDiscoveryConnector
 from backend.enrichment.dadata import DaDataEnricher
 from backend.pipeline.crawler import build_http_client, crawl_supplier_site
@@ -63,12 +64,14 @@ class SearchOrchestrator:
         progress_bus: ProgressBus,
         genai_client: genai.Client,
         dadata_enricher: DaDataEnricher,
+        sensor_connector: SensorTelegramConnector | None = None,
     ) -> None:
         self.settings = settings
         self.db = db
         self.bus = progress_bus
         self.genai_client = genai_client
         self.dadata_enricher = dadata_enricher
+        self.sensor_connector = sensor_connector
 
     async def _emit(
         self,
@@ -265,59 +268,101 @@ class SearchOrchestrator:
         )
 
         try:
-            connector = WebDiscoveryConnector(
-                genai_client=self.genai_client,
-                model=self.settings.gemini_discovery_model,
-                max_candidates=self.settings.max_crawl_sites,
-            )
-            discovery = await connector.discover(category, city, requirements)
-
-            await self._emit(
-                search_id,
-                "discovery_done",
-                f"Найдено кандидатов: {len(discovery.candidates)} "
-                f"(источников в поиске: {discovery.raw_count})",
-                {
-                    "candidates_count": len(discovery.candidates),
-                    "raw_count": discovery.raw_count,
-                    "errors": discovery.errors,
-                },
-            )
-
-            if not discovery.candidates:
-                stats = {
-                    "duration_sec": round(time.perf_counter() - t0, 2),
-                    "raw_chunks": discovery.raw_count,
-                    "candidates_crawled": 0,
-                    "relevant_saved": 0,
-                    "dadata_verified": 0,
-                    "errors": discovery.errors,
-                }
-                await self.db.update_search_status(search_id, "completed", stats=stats)
-                await self._emit(
-                    search_id,
-                    "complete",
-                    "Поиск завершён: подходящие сайты не найдены.",
-                    {"stats": stats},
-                )
-                return
-
-            sem = asyncio.Semaphore(5)
             async with build_http_client() as http_client:
-                raw_cards = await asyncio.gather(
-                    *[
-                        self._process_candidate(
-                            sem, http_client, search_id, cand, category, city, requirements
+                async def _run_web() -> tuple[
+                    list[SupplierCard],
+                    list[SupplierCard],
+                    list[str],
+                    int,
+                    int,
+                    list[str],
+                ]:
+                    if "web" not in sources:
+                        return [], [], [], 0, 0, []
+                    connector = WebDiscoveryConnector(
+                        genai_client=self.genai_client,
+                        model=self.settings.gemini_discovery_model,
+                        max_candidates=self.settings.max_crawl_sites,
+                    )
+                    discovery = await connector.discover(category, city, requirements)
+                    await self._emit(
+                        search_id,
+                        "discovery_done",
+                        f"Найдено сайтов-кандидатов: {len(discovery.candidates)} "
+                        f"(источников в поиске: {discovery.raw_count})",
+                        {
+                            "candidates_count": len(discovery.candidates),
+                            "raw_count": discovery.raw_count,
+                            "errors": discovery.errors,
+                        },
+                    )
+                    if not discovery.candidates:
+                        return (
+                            [],
+                            [],
+                            discovery.search_queries_used,
+                            discovery.raw_count,
+                            0,
+                            discovery.errors,
                         )
-                        for cand in discovery.candidates
-                    ]
-                )
+                    sem = asyncio.Semaphore(5)
+                    raw_cards = await asyncio.gather(
+                        *[
+                            self._process_candidate(
+                                sem,
+                                http_client,
+                                search_id,
+                                cand,
+                                category,
+                                city,
+                                requirements,
+                            )
+                            for cand in discovery.candidates
+                        ]
+                    )
+                    cards = [c for c in raw_cards if c is not None]
+                    return (
+                        [c for c in cards if c.fetch_status == "ok"],
+                        [c for c in cards if c.fetch_status != "ok"],
+                        discovery.search_queries_used,
+                        discovery.raw_count,
+                        len(discovery.candidates),
+                        discovery.errors,
+                    )
 
-                cards = [c for c in raw_cards if c is not None]
-                # Keep failed fetch diagnostics transparently alongside valid suppliers
-                ok_cards = [c for c in cards if c.fetch_status == "ok"]
-                failed_cards = [c for c in cards if c.fetch_status != "ok"]
-                deduped_ok = deduplicate_cards(ok_cards)
+                async def _run_sensor() -> tuple[list[SupplierCard], int, list[str]]:
+                    if (
+                        "sensor" not in sources
+                        or self.sensor_connector is None
+                        or not self.sensor_connector.enabled
+                    ):
+                        return [], 0, []
+                    await self._emit(
+                        search_id,
+                        "site_progress",
+                        "Ищем свежие офферы в оптовых Telegram-чатах (Sensor)...",
+                        {"source": "sensor"},
+                    )
+                    s_cards, scanned_cnt, s_errors = await self.sensor_connector.discover_suppliers(
+                        search_id=search_id,
+                        category=category,
+                        city=city,
+                        requirements=requirements,
+                    )
+                    await self._emit(
+                        search_id,
+                        "supplier_ready",
+                        f"Telegram (Sensor): отобрано предложений - {len(s_cards)}",
+                        {"source": "sensor", "count": len(s_cards)},
+                    )
+                    return s_cards, scanned_cnt, s_errors
+
+                (
+                    (web_ok, failed_cards, web_queries, raw_chunks, crawled_cnt, web_errors),
+                    (sensor_cards, sensor_scanned, sensor_errors),
+                ) = await asyncio.gather(_run_web(), _run_sensor())
+
+                deduped_ok = deduplicate_cards([*web_ok, *sensor_cards])
 
                 if self.dadata_enricher.enabled and deduped_ok:
                     await self._emit(
@@ -359,27 +404,32 @@ class SearchOrchestrator:
                             card.score = breakdown.total
                             card.score_breakdown = breakdown
 
-                final_cards = deduplicate_cards(deduped_ok) + failed_cards
+                final_ok = deduplicate_cards(deduped_ok)
+                final_cards = final_ok + failed_cards
                 final_cards.sort(key=lambda c: c.score, reverse=True)
                 for card in final_cards:
                     await self.db.save_supplier(card)
 
-            dadata_verified = sum(1 for c in final_cards if c.dadata is not None)
+            dadata_verified = sum(1 for c in final_ok if c.dadata is not None)
+            sensor_saved = sum(1 for c in final_ok if c.source_type == "sensor")
             stats = {
                 "duration_sec": round(time.perf_counter() - t0, 2),
-                "raw_chunks": discovery.raw_count,
-                "candidates_crawled": len(discovery.candidates),
-                "relevant_saved": len(deduped_ok),
+                "raw_chunks": raw_chunks,
+                "candidates_crawled": crawled_cnt,
+                "relevant_saved": len(final_ok),
+                "sensor_rows_scanned": sensor_scanned,
+                "sensor_saved": sensor_saved,
                 "failed_sites": len(failed_cards),
                 "dadata_verified": dadata_verified,
-                "search_queries_used": discovery.search_queries_used,
-                "errors": discovery.errors,
+                "search_queries_used": web_queries,
+                "errors": [*web_errors, *sensor_errors],
             }
             await self.db.update_search_status(search_id, "completed", stats=stats)
             await self._emit(
                 search_id,
                 "complete",
-                f"Готово! Найдено поставщиков: {len(deduped_ok)} (ЕГРЮЛ: {dadata_verified})",
+                f"Готово! Поставщиков: {len(final_ok)} "
+                f"(Telegram: {sensor_saved}, ЕГРЮЛ: {dadata_verified})",
                 {"stats": stats},
             )
         except Exception as exc:
@@ -394,6 +444,8 @@ class SearchOrchestrator:
         existing = await self.db.get_supplier(supplier_id)
         if not existing:
             return None
+        if existing.source_type == "sensor":
+            return existing
         search = await self.db.get_search(existing.search_id)
         city = search.city if search else ""
         category = search.category if search else ""

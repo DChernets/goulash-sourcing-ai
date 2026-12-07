@@ -12,7 +12,8 @@ from fastapi.staticfiles import StaticFiles
 from google import genai
 
 from backend.api.routes import router
-from backend.config import Settings
+from backend.config import Settings, build_genai_client
+from backend.connectors.sensor_telegram import SensorTelegramConnector
 from backend.enrichment.dadata import DaDataEnricher
 from backend.pipeline.orchestrator import ProgressBus, SearchOrchestrator
 from backend.storage.db import Database
@@ -27,14 +28,21 @@ def create_app(
     cfg = settings or Settings()
     db = Database(cfg.resolved_db_path(), stale_after_days=cfg.stale_after_days)
     progress_bus = ProgressBus()
-    client = genai_client or genai.Client(api_key=cfg.gemini_api_key or "dummy-for-tests")
+    client = genai_client or build_genai_client(cfg)
     enricher = dadata_enricher or DaDataEnricher(api_key=cfg.dadata_api_key)
+    sensor_connector = SensorTelegramConnector(
+        database_url=cfg.sensor_readonly_database_url,
+        genai_client=client,
+        model=cfg.gemini_extract_model,
+        max_offers=cfg.max_sensor_offers,
+    )
     orchestrator = SearchOrchestrator(
         settings=cfg,
         db=db,
         progress_bus=progress_bus,
         genai_client=client,
         dadata_enricher=enricher,
+        sensor_connector=sensor_connector,
     )
 
     @asynccontextmanager

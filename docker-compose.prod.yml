@@ -1,0 +1,9 @@
+services:
+  app:
+    networks:
+      - default
+      - sensor_sensor_network
+
+networks:
+  sensor_sensor_network:
+    external: true

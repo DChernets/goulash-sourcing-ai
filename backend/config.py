@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from google import genai
+from google.genai import types
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -19,7 +21,9 @@ class Settings(BaseSettings):
     )
 
     gemini_api_key: str = ""
+    gemini_proxy_url: str = ""
     dadata_api_key: str = ""
+    sensor_readonly_database_url: str = ""
 
     gemini_discovery_model: str = "gemini-3.5-flash-lite"
     gemini_extract_model: str = "gemini-3.5-flash-lite"
@@ -29,6 +33,7 @@ class Settings(BaseSettings):
     stale_after_days: int = 7
     max_crawl_sites: int = 8
     max_subpages_per_site: int = 4
+    max_sensor_offers: int = 5
 
     frontend_dist_dir: str = str(PROJECT_ROOT / "frontend" / "dist")
     host: str = "127.0.0.1"
@@ -40,3 +45,18 @@ class Settings(BaseSettings):
         if not path.is_absolute():
             return PROJECT_ROOT / path
         return path
+
+
+def build_genai_client(cfg: Settings) -> genai.Client:
+    """Create a Gemini client, routing ONLY Gemini traffic through optional proxy."""
+    api_key = cfg.gemini_api_key or "dummy-for-tests"
+    proxy = cfg.gemini_proxy_url.strip()
+    if proxy:
+        return genai.Client(
+            api_key=api_key,
+            http_options=types.HttpOptions(
+                client_args={"proxy": proxy},
+                async_client_args={"proxy": proxy},
+            ),
+        )
+    return genai.Client(api_key=api_key)

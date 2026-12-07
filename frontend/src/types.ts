@@ -14,6 +14,7 @@ export interface HealthResponse {
   status: string;
   dadata_configured: boolean;
   gemini_configured: boolean;
+  sensor_configured: boolean;
   models: {
     discovery: string;
     extract: string;

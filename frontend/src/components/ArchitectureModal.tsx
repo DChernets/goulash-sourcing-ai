@@ -41,9 +41,10 @@ export function ArchitectureModal({ open, onClose }: ArchitectureModalProps) {
                 <span>1. Multi-source Discovery</span>
               </div>
               <p className="mt-1.5 text-slate-600">
-                Gemini Search Grounding находит реальные B2B-домены под товар и город, разворачивает
-                ссылки, отсекает блоги и розницу. Далее асинхронный краулер забирает главную и до 4
-                подстраниц (контакты, доставка, прайс, реквизиты/политика).
+                Gemini Search Grounding находит реальные B2B-домены под товар и город, а коннектор{" "}
+                <strong>Telegram · Sensor</strong> параллельно ищет свежие предложения в
+                оптовых и HoReCa Telegram-чатах (16 профильных чатов в мониторинге). Далее краулер
+                забирает главную и до 4 подстраниц сайтов.
               </p>
             </div>
 

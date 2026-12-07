@@ -7,13 +7,12 @@ import asyncio
 import sys
 from pathlib import Path
 
-from google import genai
-
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from backend.config import Settings  # noqa: E402
+from backend.config import Settings, build_genai_client  # noqa: E402
+from backend.connectors.sensor_telegram import SensorTelegramConnector  # noqa: E402
 from backend.enrichment.dadata import DaDataEnricher  # noqa: E402
 from backend.pipeline.orchestrator import ProgressBus, SearchOrchestrator  # noqa: E402
 from backend.storage.db import Database  # noqa: E402
@@ -33,6 +32,11 @@ PRESETS = [
         "category": "лосось охлажденный оптом для ресторанов",
         "city": "Казань",
         "requirements": ["Меркурий"],
+    },
+    {
+        "category": "мясо, рыба и сливочное масло оптом",
+        "city": "Москва",
+        "requirements": ["Меркурий", "доставка"],
     },
 ]
 
@@ -57,17 +61,28 @@ async def seed(reset: bool) -> None:
     existing_keys = {(s.category.lower(), s.city.lower()) for s in existing}
 
     bus = ProgressBus()
-    client = genai.Client(api_key=cfg.gemini_api_key)
+    client = build_genai_client(cfg)
     enricher = DaDataEnricher(api_key=cfg.dadata_api_key)
+    sensor_connector = SensorTelegramConnector(
+        database_url=cfg.sensor_readonly_database_url,
+        genai_client=client,
+        model=cfg.gemini_extract_model,
+        max_offers=cfg.max_sensor_offers,
+    )
     orchestrator = SearchOrchestrator(
         settings=cfg,
         db=db,
         progress_bus=bus,
         genai_client=client,
         dadata_enricher=enricher,
+        sensor_connector=sensor_connector,
     )
 
-    print(f"Seeding presets into {db_path} (DaData enabled: {enricher.enabled})")
+    sources_to_use = ["web", "sensor"] if sensor_connector.enabled else ["web"]
+    print(
+        f"Seeding presets into {db_path} "
+        f"(DaData={enricher.enabled}, Sensor={sensor_connector.enabled})"
+    )
     for preset in PRESETS:
         key = (preset["category"].lower(), preset["city"].lower())
         if not reset and key in existing_keys:
@@ -78,7 +93,7 @@ async def seed(reset: bool) -> None:
             category=preset["category"],
             city=preset["city"],
             requirements=preset["requirements"],
-            sources=["web"],
+            sources=sources_to_use,
             is_preset=True,
         )
         await orchestrator.run_search(
@@ -86,17 +101,19 @@ async def seed(reset: bool) -> None:
             category=preset["category"],
             city=preset["city"],
             requirements=preset["requirements"],
-            sources=["web"],
+            sources=sources_to_use,
         )
         detail = await db.get_search(sid)
         assert detail is not None
         ok_cards = [c for c in detail.suppliers if c.fetch_status == "ok"]
         dd_cnt = sum(1 for c in ok_cards if c.dadata is not None)
+        sensor_cnt = sum(1 for c in ok_cards if c.source_type == "sensor")
         top_score = ok_cards[0].score if ok_cards else 0
         dur = detail.stats.get("duration_sec", "?")
         print(
             f"PRESET [{sid}] {preset['category']} ({preset['city']}): "
-            f"ok={len(ok_cards)}, dadata={dd_cnt}, top_score={top_score}, duration={dur}s"
+            f"ok={len(ok_cards)}, sensor={sensor_cnt}, dadata={dd_cnt}, "
+            f"top_score={top_score}, duration={dur}s"
         )
         if len(ok_cards) < 3:
             print(

@@ -44,6 +44,7 @@ async def healthz(request: Request) -> dict:
         "status": "ok",
         "dadata_configured": bool(settings.dadata_api_key.strip()),
         "gemini_configured": bool(settings.gemini_api_key.strip()),
+        "sensor_configured": bool(settings.sensor_readonly_database_url.strip()),
         "models": {
             "discovery": settings.gemini_discovery_model,
             "extract": settings.gemini_extract_model,

@@ -84,7 +84,13 @@ export function SupplierCardRow({
                 {SUPPLIER_TYPE_LABELS[supplier.supplier_type]}
               </span>
 
-              <span className="rounded-md border border-sky-200 bg-sky-50 px-2 py-0.5 text-[11px] font-medium text-sky-700">
+              <span
+                className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium ${
+                  supplier.source_type === "sensor"
+                    ? "border-cyan-200 bg-cyan-50 text-cyan-800"
+                    : "border-sky-200 bg-sky-50 text-sky-700"
+                }`}
+              >
                 {supplier.source_label}
               </span>
 
