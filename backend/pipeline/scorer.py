@@ -77,6 +77,8 @@ def score_supplier(
     dadata: DaDataProfile | None,
     requirements: list[str] | None = None,
     product_assortment_summary: str = "",
+    rating: float | None = None,
+    reviews_count: int | None = None,
 ) -> ScoreBreakdown:
     """Compute transparent 0-100 deterministic score and risk flags for a supplier."""
     components: list[ScoreComponent] = []
@@ -149,6 +151,11 @@ def score_supplier(
     if certificates_and_compliance:
         legal_pts += 8
         legal_parts.append(f"документы ({len(certificates_and_compliance)})")
+    if rating is not None and rating >= 4.0 and legal_pts < 20:
+        rating_bonus = min(4, 20 - legal_pts)
+        legal_pts += rating_bonus
+        rev_suffix = f" ({reviews_count} отз.)" if reviews_count else ""
+        legal_parts.append(f"рейтинг {rating:.1f}★{rev_suffix}")
 
     components.append(
         ScoreComponent(

@@ -16,7 +16,7 @@ SupplierType = Literal[
     "other",
 ]
 SupplierStatus = Literal["new", "rfq_sent", "shortlist", "rejected"]
-SourceType = Literal["web", "sensor"]
+SourceType = Literal["web", "maps", "b2b", "sensor", "twogis"]
 SearchStatus = Literal["pending", "running", "completed", "failed"]
 
 
@@ -108,6 +108,10 @@ class SupplierCard(BaseModel):
     is_stale: bool = False
     fetch_status: str = "ok"
     subpages_crawled: int = 0
+    rating: float | None = None
+    reviews_count: int | None = None
+    address: str | None = None
+    maps_url: str | None = None
 
 
 class SearchSummaryResponse(BaseModel):
@@ -175,6 +179,9 @@ class RfqRequest(BaseModel):
     """Request to generate a tailored RFQ outreach draft for missing fields."""
 
     channel: Literal["telegram", "email"] = "telegram"
+    company_name: str = Field(default="", max_length=150)
+    volume_and_frequency: str = Field(default="", max_length=200)
+    delivery_address: str = Field(default="", max_length=200)
     custom_requirements: list[str] = Field(default_factory=list)
 
 

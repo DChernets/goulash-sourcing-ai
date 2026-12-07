@@ -61,6 +61,7 @@ async def test_sensor_extract_validates_sell_offers_and_rejects_fabricated_inn()
             "author_username": "atlant_sales",
             "author_display_name": "Тимофей",
             "author_bio": None,
+            "is_verified_lead": True,
         },
         {
             "id": 102,
@@ -74,6 +75,7 @@ async def test_sensor_extract_validates_sell_offers_and_rejects_fabricated_inn()
             "author_username": "buyer_only",
             "author_display_name": "Покупатель",
             "author_bio": None,
+            "is_verified_lead": False,
         },
     ]
 
@@ -132,7 +134,7 @@ async def test_sensor_extract_validates_sell_offers_and_rejects_fabricated_inn()
     assert len(cards) == 1
     card = cards[0]
     assert card.source_type == "sensor"
-    assert card.source_label == "Telegram · Sensor (@optlist_chat)"
+    assert card.source_label == "Telegram · Sensor Лид (@optlist_chat)"
     assert card.source_url == "https://t.me/optlist_chat/1004131"
     assert card.inn is None  # fabricated INN dropped by code guard
     assert card.phones == ["+7 (999) 123-45-67"]

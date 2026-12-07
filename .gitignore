@@ -14,3 +14,4 @@ frontend/dist/
 .ruff_cache/
 .DS_Store
 *.pdf
+*.tsbuildinfo

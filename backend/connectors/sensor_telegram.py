@@ -132,7 +132,7 @@ class SensorTelegramConnector:
         merged = list(dict.fromkeys([*base_stems, *llm_stems]))[:10]
         return merged or base_stems
 
-    async def fetch_candidate_rows(self, stems: list[str], limit: int = 30) -> list[dict[str, Any]]:
+    async def fetch_candidate_rows(self, stems: list[str], limit: int = 45) -> list[dict[str, Any]]:
         """Query Sensor's least-privilege view `public.v_goulash_food_offers`."""
         if not self.enabled or not stems:
             return []
@@ -140,11 +140,12 @@ class SensorTelegramConnector:
         patterns = [f"%{s.lower()}%" for s in stems]
         sql = """
             SELECT id, chat_id, chat_username, group_title, message_id, message_link,
-                   text, message_datetime, author_username, author_display_name, author_bio
+                   text, message_datetime, author_username, author_display_name, author_bio,
+                   is_verified_lead
             FROM public.v_goulash_food_offers
             WHERE length(text) >= 50
               AND lower(replace(text, 'ё', 'е')) LIKE ANY($1::text[])
-            ORDER BY message_datetime DESC
+            ORDER BY is_verified_lead DESC, message_datetime DESC
             LIMIT $2
         """
         conn = await asyncpg.connect(self.database_url, timeout=8.0)
@@ -172,9 +173,10 @@ class SensorTelegramConnector:
             chat_u = r.get("chat_username") or ""
             author_u = f"@{r['author_username']}" if r.get("author_username") else "-"
             author_name = r.get("author_display_name") or "-"
+            lead_tag = " [VERIFIED_SUPPLIER_LEAD]" if r.get("is_verified_lead") else ""
             snippet = (r.get("text") or "")[:1800]
             posts_block.append(
-                f"[POST_ID: {r['id']}] Chat: @{chat_u} ({r.get('group_title') or ''}) | "
+                f"[POST_ID: {r['id']}]{lead_tag} Chat: @{chat_u} ({r.get('group_title') or ''}) | "
                 f"Author: {author_name} ({author_u}) | Date: {r.get('message_datetime')}\n"
                 f"{snippet}"
             )
@@ -226,9 +228,14 @@ class SensorTelegramConnector:
                 if chat_username
                 else f"t.me/c/{abs(int(row['chat_id']))}"
             )
+            is_lead = bool(row.get("is_verified_lead"))
             source_label = (
-                f"Telegram · Sensor (@{chat_username})" if chat_username else "Telegram · Sensor"
+                f"Telegram · Sensor (@{chat_username})"
+                if chat_username
+                else "Telegram · Sensor"
             )
+            if is_lead and chat_username:
+                source_label = f"Telegram · Sensor Лид (@{chat_username})"
 
             full_text = "\n".join(
                 part
@@ -348,7 +355,7 @@ class SensorTelegramConnector:
             return [], 0, []
         try:
             stems = await self.expand_search_stems(category)
-            rows = await self.fetch_candidate_rows(stems, limit=30)
+            rows = await self.fetch_candidate_rows(stems, limit=45)
             cards = await self.extract_offers_from_rows(
                 rows=rows,
                 search_id=search_id,

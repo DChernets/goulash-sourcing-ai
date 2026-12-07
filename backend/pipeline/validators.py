@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from urllib.parse import parse_qs, urlparse
 
 from backend.pipeline.extractor import ExtractedSupplierRaw
 from backend.schemas import EvidenceQuote, SupplierCard
@@ -20,6 +21,7 @@ PRICE_MARKER_KEYWORDS = (
 )
 
 MESSENGER_PREFIXES = ("t.me/", "wa.me/", "api.whatsapp.com", "telegram.me/")
+IGNORED_TG_HANDLES = {"share", "iv", "addstickers", "joinchat", "proxy", "s"}
 
 
 def validate_inn(inn: str | None) -> str | None:
@@ -143,24 +145,98 @@ def normalize_emails(emails: list[str]) -> list[str]:
     return result
 
 
+def _normalize_single_messenger(raw: str) -> str | None:
+    val = (raw or "").strip()
+    if not val:
+        return None
+    low = val.lower()
+    if low.startswith("tg://resolve"):
+        qs = parse_qs(urlparse(val).query)
+        dom = (qs.get("domain") or [""])[0].strip().lstrip("@")
+        if dom and dom.lower() not in IGNORED_TG_HANDLES:
+            return f"https://t.me/{dom}"
+        return None
+    if val.startswith("@"):
+        handle = val[1:].split("?")[0].split("/")[0].strip()
+        if handle and handle.lower() not in IGNORED_TG_HANDLES:
+            return f"https://t.me/{handle}"
+        return None
+    if any(low.startswith(p) for p in MESSENGER_PREFIXES):
+        val = f"https://{val}"
+        low = val.lower()
+    if "telegram.me/" in low or "t.me/" in low:
+        m = re.search(r"(?:t\.me|telegram\.me)/(?:s/)?([A-Za-z0-9_]{4,})", val, re.IGNORECASE)
+        if not m:
+            return None
+        handle = m.group(1)
+        if handle.lower() in IGNORED_TG_HANDLES:
+            return None
+        return f"https://t.me/{handle}"
+    if "whatsapp.com/" in low:
+        qs = parse_qs(urlparse(val).query)
+        digits = re.sub(r"\D", "", (qs.get("phone") or [""])[0])
+        if len(digits) >= 7:
+            return f"https://wa.me/{digits}"
+        return None
+    if "wa.me/" in low:
+        m = re.search(r"wa\.me/(\d{7,15})", val, re.IGNORECASE)
+        if m:
+            return f"https://wa.me/{m.group(1)}"
+        return None
+    return None
+
+
 def normalize_messengers(messengers: list[str]) -> list[str]:
     """Normalize and deduplicate Telegram / WhatsApp handles and links."""
     result: list[str] = []
     seen: set[str] = set()
     for raw in messengers:
-        val = (raw or "").strip()
+        val = _normalize_single_messenger(raw)
         if not val:
             continue
-        lower = val.lower()
-        if val.startswith("@"):
-            val = f"https://t.me/{val[1:]}"
-        elif any(lower.startswith(p) for p in MESSENGER_PREFIXES):
-            val = f"https://{val}"
         key = val.rstrip("/").lower()
         if key not in seen:
             seen.add(key)
             result.append(val)
     return result
+
+
+def _is_phone_grounded(norm_phone: str, dom_norm_set: set[str], text_digits: str) -> bool:
+    if norm_phone in dom_norm_set:
+        return True
+    digits = re.sub(r"\D", "", norm_phone)
+    if len(digits) == 11 and digits[0] in ("7", "8"):
+        return digits[1:] in text_digits
+    if len(digits) >= 7:
+        return digits in text_digits
+    return False
+
+
+def _is_messenger_grounded(
+    norm_url: str,
+    dom_norm_set: set[str],
+    full_text_lower: str,
+    text_digits: str,
+) -> bool:
+    key = norm_url.rstrip("/").lower()
+    if key in dom_norm_set:
+        return True
+    if "t.me/" in key:
+        handle = key.split("t.me/", 1)[1].split("?", 1)[0].split("/", 1)[0]
+        if not handle:
+            return False
+        return (
+            f"t.me/{handle}" in full_text_lower
+            or f"telegram.me/{handle}" in full_text_lower
+            or f"@{handle}" in full_text_lower
+            or f"domain={handle}" in full_text_lower
+        )
+    if "wa.me/" in key:
+        wa_digits = re.sub(r"\D", "", key.split("wa.me/", 1)[1])
+        if len(wa_digits) == 11 and wa_digits[0] in ("7", "8"):
+            return wa_digits[1:] in text_digits
+        return len(wa_digits) >= 7 and wa_digits in text_digits
+    return False
 
 
 @dataclass(slots=True)
@@ -210,9 +286,36 @@ def validate_and_clean_extraction(
     if valid_inn and not inn_appears_in_text(valid_inn, full_source_text):
         valid_inn = None
 
-    phones = normalize_phones([*(raw.phones or []), *(dom_phones or [])])
-    emails = normalize_emails([*(raw.emails or []), *(dom_emails or [])])
-    messengers = normalize_messengers([*(raw.messengers or []), *(dom_messengers or [])])
+    verified_dom_phones = normalize_phones(dom_phones or [])
+    verified_dom_emails = normalize_emails(dom_emails or [])
+    verified_dom_messengers = normalize_messengers(dom_messengers or [])
+
+    dom_phone_set = set(verified_dom_phones)
+    dom_email_set = set(verified_dom_emails)
+    dom_messenger_set = {m.rstrip("/").lower() for m in verified_dom_messengers}
+
+    text_digits = re.sub(r"\D", "", full_source_text or "")
+    text_lower = (full_source_text or "").lower()
+
+    grounded_llm_phones = [
+        p
+        for p in normalize_phones(raw.phones or [])
+        if _is_phone_grounded(p, dom_phone_set, text_digits)
+    ]
+    grounded_llm_emails = [
+        e
+        for e in normalize_emails(raw.emails or [])
+        if e in dom_email_set or (text_lower and e in text_lower)
+    ]
+    grounded_llm_messengers = [
+        m
+        for m in normalize_messengers(raw.messengers or [])
+        if _is_messenger_grounded(m, dom_messenger_set, text_lower, text_digits)
+    ]
+
+    phones = list(dict.fromkeys([*grounded_llm_phones, *verified_dom_phones]))
+    emails = list(dict.fromkeys([*grounded_llm_emails, *verified_dom_emails]))
+    messengers = list(dict.fromkeys([*grounded_llm_messengers, *verified_dom_messengers]))
 
     cleaned_price = clean_price_info(raw.price_info)
     company_name = (raw.company_name or "").strip() or domain
@@ -264,6 +367,19 @@ def _merge_card(primary: SupplierCard, duplicate: SupplierCard) -> SupplierCard:
         primary.delivery_terms = duplicate.delivery_terms
     if not primary.dadata and duplicate.dadata:
         primary.dadata = duplicate.dadata
+    if primary.rating is None and duplicate.rating is not None:
+        primary.rating = duplicate.rating
+        primary.reviews_count = duplicate.reviews_count
+    elif (
+        duplicate.rating is not None
+        and primary.reviews_count is None
+        and duplicate.reviews_count is not None
+    ):
+        primary.reviews_count = duplicate.reviews_count
+    if not primary.address and duplicate.address:
+        primary.address = duplicate.address
+    if not primary.maps_url and duplicate.maps_url:
+        primary.maps_url = duplicate.maps_url
     return primary
 
 

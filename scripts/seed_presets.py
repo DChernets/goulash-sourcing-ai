@@ -13,6 +13,7 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from backend.config import Settings, build_genai_client  # noqa: E402
 from backend.connectors.sensor_telegram import SensorTelegramConnector  # noqa: E402
+from backend.connectors.twogis import TwoGisConnector  # noqa: E402
 from backend.enrichment.dadata import DaDataEnricher  # noqa: E402
 from backend.pipeline.orchestrator import ProgressBus, SearchOrchestrator  # noqa: E402
 from backend.storage.db import Database  # noqa: E402
@@ -69,6 +70,7 @@ async def seed(reset: bool) -> None:
         model=cfg.gemini_extract_model,
         max_offers=cfg.max_sensor_offers,
     )
+    twogis_connector = TwoGisConnector(api_key=cfg.twogis_api_key)
     orchestrator = SearchOrchestrator(
         settings=cfg,
         db=db,
@@ -76,12 +78,18 @@ async def seed(reset: bool) -> None:
         genai_client=client,
         dadata_enricher=enricher,
         sensor_connector=sensor_connector,
+        twogis_connector=twogis_connector,
     )
 
-    sources_to_use = ["web", "sensor"] if sensor_connector.enabled else ["web"]
+    sources_to_use = ["web", "maps", "b2b"]
+    if sensor_connector.enabled:
+        sources_to_use.append("sensor")
+    if twogis_connector.enabled:
+        sources_to_use.append("twogis")
     print(
         f"Seeding presets into {db_path} "
-        f"(DaData={enricher.enabled}, Sensor={sensor_connector.enabled})"
+        f"(DaData={enricher.enabled}, Sensor={sensor_connector.enabled}, "
+        f"2GIS={twogis_connector.enabled})"
     )
     for preset in PRESETS:
         key = (preset["category"].lower(), preset["city"].lower())

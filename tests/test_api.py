@@ -111,7 +111,9 @@ async def test_api_lifecycle_and_exports(tmp_path: Path) -> None:
         r_health = await client.get("/healthz")
         assert r_health.status_code == 200
         assert r_health.json()["status"] == "ok"
+        assert r_health.json()["maps_configured"] is True
         assert r_health.json()["sensor_configured"] is False
+        assert r_health.json()["twogis_configured"] is False
 
         r_list = await client.get("/api/searches")
         assert r_list.status_code == 200

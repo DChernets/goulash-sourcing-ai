@@ -7,14 +7,17 @@ export type SupplierType =
   | "other";
 
 export type SupplierStatus = "new" | "rfq_sent" | "shortlist" | "rejected";
-export type SourceType = "web" | "sensor";
+export type SourceType = "web" | "maps" | "b2b" | "sensor" | "twogis";
 export type SearchStatus = "pending" | "running" | "completed" | "failed";
 
 export interface HealthResponse {
   status: string;
   dadata_configured: boolean;
   gemini_configured: boolean;
+  maps_configured?: boolean;
+  b2b_configured?: boolean;
   sensor_configured: boolean;
+  twogis_configured?: boolean;
   models: {
     discovery: string;
     extract: string;
@@ -90,6 +93,10 @@ export interface SupplierCard {
   is_stale: boolean;
   fetch_status: string;
   subpages_crawled: number;
+  rating?: number | null;
+  reviews_count?: number | null;
+  address?: string | null;
+  maps_url?: string | null;
 }
 
 export interface SupplierCompareNote {

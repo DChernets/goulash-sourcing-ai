@@ -13,15 +13,22 @@ import httpx
 from google import genai
 
 from backend.config import Settings
+from backend.connectors.b2b_directories import B2BDirectoryConnector
 from backend.connectors.base import RawCandidate
+from backend.connectors.maps_discovery import GoogleMapsConnector
 from backend.connectors.sensor_telegram import SensorTelegramConnector
+from backend.connectors.twogis import TwoGisConnector
 from backend.connectors.web_discovery import WebDiscoveryConnector
 from backend.enrichment.dadata import DaDataEnricher
 from backend.pipeline.crawler import build_http_client, crawl_supplier_site
 from backend.pipeline.extractor import extract_supplier_structured
 from backend.pipeline.scorer import score_supplier
-from backend.pipeline.validators import deduplicate_cards, validate_and_clean_extraction
-from backend.schemas import ProgressEvent, SupplierCard, SupplierType
+from backend.pipeline.validators import (
+    deduplicate_cards,
+    normalize_phones,
+    validate_and_clean_extraction,
+)
+from backend.schemas import EvidenceQuote, ProgressEvent, SupplierCard, SupplierType
 from backend.storage.db import Database
 
 
@@ -65,6 +72,7 @@ class SearchOrchestrator:
         genai_client: genai.Client,
         dadata_enricher: DaDataEnricher,
         sensor_connector: SensorTelegramConnector | None = None,
+        twogis_connector: TwoGisConnector | None = None,
     ) -> None:
         self.settings = settings
         self.db = db
@@ -72,6 +80,7 @@ class SearchOrchestrator:
         self.genai_client = genai_client
         self.dadata_enricher = dadata_enricher
         self.sensor_connector = sensor_connector
+        self.twogis_connector = twogis_connector
 
     async def _emit(
         self,
@@ -89,6 +98,115 @@ class SearchOrchestrator:
         )
         await self.bus.publish(ev)
 
+    def _build_card_from_maps_extra(
+        self,
+        search_id: str,
+        candidate: RawCandidate,
+        city: str,
+        requirements: list[str],
+        site_note: str | None = None,
+    ) -> SupplierCard:
+        extra = candidate.extra or {}
+        phone = extra.get("phone")
+        phones = normalize_phones([phone]) if phone else []
+        address = extra.get("address")
+        rating = extra.get("rating")
+        reviews_count = extra.get("reviews_count")
+        maps_url = extra.get("maps_url") or candidate.url
+        desc = extra.get("description") or ""
+
+        summary_parts = [p for p in (desc, site_note) if p]
+        summary = (
+            ". ".join(summary_parts)
+            if summary_parts
+            else f"Оптовая компания в г. {city} (Google Maps)"
+        )
+
+        evidence: list[EvidenceQuote] = []
+        if address:
+            evidence.append(
+                EvidenceQuote(
+                    field="delivery_terms",
+                    quote=address,
+                    source_url=maps_url,
+                    verified=True,
+                )
+            )
+
+        breakdown = score_supplier(
+            supplier_type="wholesaler",
+            target_city=city,
+            city_or_regions=[city],
+            phones=phones,
+            emails=[],
+            messengers=[],
+            delivery_terms=f"Адрес в {city}: {address}" if address else None,
+            min_order=None,
+            price_info=None,
+            certificates_and_compliance=[],
+            dadata=None,
+            requirements=requirements,
+            product_assortment_summary=summary,
+            rating=rating,
+            reviews_count=reviews_count,
+        )
+        return SupplierCard(
+            id=uuid.uuid4().hex[:12],
+            search_id=search_id,
+            source_type=candidate.source_type,
+            source_label=candidate.source_label,
+            source_url=maps_url,
+            domain="maps.google.com",
+            company_name=extra.get("maps_title") or candidate.title or candidate.domain,
+            supplier_type="wholesaler",
+            city_or_regions=[city],
+            phones=phones,
+            delivery_terms=f"Склад / точка: {address}" if address else None,
+            product_assortment_summary=summary,
+            evidence_quotes=evidence,
+            dadata=None,
+            score=breakdown.total,
+            score_breakdown=breakdown,
+            scraped_at=datetime.now(UTC),
+            fetch_status="ok",
+            subpages_crawled=0,
+            rating=rating,
+            reviews_count=reviews_count,
+            address=address,
+            maps_url=maps_url,
+        )
+
+    @staticmethod
+    def _merge_candidates_before_crawl(
+        *groups: list[RawCandidate],
+    ) -> list[RawCandidate]:
+        """Deduplicate discovered website candidates by domain while preserving Maps metadata."""
+        merged: list[RawCandidate] = []
+        by_domain: dict[str, RawCandidate] = {}
+
+        for grp in groups:
+            for cand in grp:
+                extra = cand.extra or {}
+                if cand.source_type == "maps" and not extra.get("has_usable_site", True):
+                    merged.append(cand)
+                    continue
+                existing = by_domain.get(cand.domain)
+                if not existing:
+                    by_domain[cand.domain] = cand
+                    merged.append(cand)
+                else:
+                    # Merge Maps metadata into Web/B2B candidate or vice versa
+                    if extra and not existing.extra:
+                        existing.extra = dict(extra)
+                    elif extra and existing.extra:
+                        for k, v in extra.items():
+                            if v is not None and k not in existing.extra:
+                                existing.extra[k] = v
+                    if cand.source_type == "maps" and existing.source_type != "maps":
+                        existing.source_label = f"{existing.source_label} + Карты"
+
+        return merged
+
     async def _process_candidate(
         self,
         sem: asyncio.Semaphore,
@@ -99,6 +217,22 @@ class SearchOrchestrator:
         city: str,
         requirements: list[str],
     ) -> SupplierCard | None:
+        extra = candidate.extra or {}
+        if candidate.source_type == "maps" and not extra.get("has_usable_site", True):
+            card = self._build_card_from_maps_extra(
+                search_id=search_id,
+                candidate=candidate,
+                city=city,
+                requirements=requirements,
+            )
+            await self._emit(
+                search_id,
+                "supplier_ready",
+                f"Карты: {card.company_name}",
+                {"domain": card.domain, "company_name": card.company_name},
+            )
+            return card
+
         async with sem:
             await self._emit(
                 search_id,
@@ -115,6 +249,17 @@ class SearchOrchestrator:
             )
 
             if crawl.fetch_status != "ok":
+                if extra.get("maps_url"):
+                    return self._build_card_from_maps_extra(
+                        search_id=search_id,
+                        candidate=candidate,
+                        city=city,
+                        requirements=requirements,
+                        site_note=(
+                            f"Сайт {candidate.domain} недоступен при обходе; "
+                            "данные из Google Maps"
+                        ),
+                    )
                 breakdown = score_supplier(
                     supplier_type="other",
                     target_city=city,
@@ -155,6 +300,13 @@ class SearchOrchestrator:
                 context_text=crawl.llm_context,
             )
             if not raw_ext:
+                if extra.get("maps_url"):
+                    return self._build_card_from_maps_extra(
+                        search_id=search_id,
+                        candidate=candidate,
+                        city=city,
+                        requirements=requirements,
+                    )
                 breakdown = score_supplier(
                     supplier_type="other",
                     target_city=city,
@@ -189,15 +341,24 @@ class SearchOrchestrator:
             if not raw_ext.is_relevant_supplier:
                 return None
 
+            maps_phone = extra.get("phone")
+            dom_phones = [*crawl.dom_phones, maps_phone] if maps_phone else crawl.dom_phones
+            full_text = f"{crawl.full_raw_text}\n{extra.get('raw_text', '')}"
+
             cleaned = validate_and_clean_extraction(
                 raw=raw_ext,
-                full_source_text=crawl.full_raw_text,
+                full_source_text=full_text,
                 base_url=crawl.final_url,
                 domain=candidate.domain,
-                dom_phones=crawl.dom_phones,
+                dom_phones=dom_phones,
                 dom_emails=crawl.dom_emails,
                 dom_messengers=crawl.dom_messengers,
             )
+            rating = extra.get("rating")
+            reviews_count = extra.get("reviews_count")
+            address = extra.get("address")
+            maps_url = extra.get("maps_url")
+
             s_type: SupplierType = cleaned.supplier_type  # type: ignore[assignment]
             breakdown = score_supplier(
                 supplier_type=s_type,
@@ -213,6 +374,8 @@ class SearchOrchestrator:
                 dadata=None,
                 requirements=requirements,
                 product_assortment_summary=cleaned.product_assortment_summary,
+                rating=rating,
+                reviews_count=reviews_count,
             )
             card = SupplierCard(
                 id=uuid.uuid4().hex[:12],
@@ -241,6 +404,10 @@ class SearchOrchestrator:
                 scraped_at=datetime.now(UTC),
                 fetch_status="ok",
                 subpages_crawled=crawl.subpages_crawled,
+                rating=rating,
+                reviews_count=reviews_count,
+                address=address,
+                maps_url=maps_url,
             )
             await self._emit(
                 search_id,
@@ -269,66 +436,38 @@ class SearchOrchestrator:
 
         try:
             async with build_http_client() as http_client:
-                async def _run_web() -> tuple[
-                    list[SupplierCard],
-                    list[SupplierCard],
-                    list[str],
-                    int,
-                    int,
-                    list[str],
-                ]:
+                async def _discover_web() -> tuple[list[RawCandidate], list[str], int, list[str]]:
                     if "web" not in sources:
-                        return [], [], [], 0, 0, []
+                        return [], [], 0, []
                     connector = WebDiscoveryConnector(
                         genai_client=self.genai_client,
                         model=self.settings.gemini_discovery_model,
                         max_candidates=self.settings.max_crawl_sites,
                     )
-                    discovery = await connector.discover(category, city, requirements)
-                    await self._emit(
-                        search_id,
-                        "discovery_done",
-                        f"Найдено сайтов-кандидатов: {len(discovery.candidates)} "
-                        f"(источников в поиске: {discovery.raw_count})",
-                        {
-                            "candidates_count": len(discovery.candidates),
-                            "raw_count": discovery.raw_count,
-                            "errors": discovery.errors,
-                        },
+                    out = await connector.discover(category, city, requirements)
+                    return out.candidates, out.search_queries_used, out.raw_count, out.errors
+
+                async def _discover_maps() -> tuple[list[RawCandidate], int, list[str]]:
+                    if "maps" not in sources:
+                        return [], 0, []
+                    connector = GoogleMapsConnector(
+                        genai_client=self.genai_client,
+                        model=self.settings.gemini_discovery_model,
+                        max_candidates=self.settings.max_maps_places,
                     )
-                    if not discovery.candidates:
-                        return (
-                            [],
-                            [],
-                            discovery.search_queries_used,
-                            discovery.raw_count,
-                            0,
-                            discovery.errors,
-                        )
-                    sem = asyncio.Semaphore(5)
-                    raw_cards = await asyncio.gather(
-                        *[
-                            self._process_candidate(
-                                sem,
-                                http_client,
-                                search_id,
-                                cand,
-                                category,
-                                city,
-                                requirements,
-                            )
-                            for cand in discovery.candidates
-                        ]
+                    out = await connector.discover(category, city, requirements)
+                    return out.candidates, out.raw_count, out.errors
+
+                async def _discover_b2b() -> tuple[list[RawCandidate], list[str], int, list[str]]:
+                    if "b2b" not in sources:
+                        return [], [], 0, []
+                    connector = B2BDirectoryConnector(
+                        genai_client=self.genai_client,
+                        model=self.settings.gemini_discovery_model,
+                        max_candidates=self.settings.max_b2b_sites,
                     )
-                    cards = [c for c in raw_cards if c is not None]
-                    return (
-                        [c for c in cards if c.fetch_status == "ok"],
-                        [c for c in cards if c.fetch_status != "ok"],
-                        discovery.search_queries_used,
-                        discovery.raw_count,
-                        len(discovery.candidates),
-                        discovery.errors,
-                    )
+                    out = await connector.discover(category, city, requirements)
+                    return out.candidates, out.search_queries_used, out.raw_count, out.errors
 
                 async def _run_sensor() -> tuple[list[SupplierCard], int, list[str]]:
                     if (
@@ -357,12 +496,98 @@ class SearchOrchestrator:
                     )
                     return s_cards, scanned_cnt, s_errors
 
-                (
-                    (web_ok, failed_cards, web_queries, raw_chunks, crawled_cnt, web_errors),
-                    (sensor_cards, sensor_scanned, sensor_errors),
-                ) = await asyncio.gather(_run_web(), _run_sensor())
+                async def _run_twogis() -> tuple[list[SupplierCard], int, list[str]]:
+                    if (
+                        "twogis" not in sources
+                        or self.twogis_connector is None
+                        or not self.twogis_connector.enabled
+                    ):
+                        return [], 0, []
+                    await self._emit(
+                        search_id,
+                        "site_progress",
+                        "Запрашиваем локальные организации через 2GIS API...",
+                        {"source": "twogis"},
+                    )
+                    g_cards, g_cnt, g_errors = await self.twogis_connector.discover_suppliers(
+                        http_client=http_client,
+                        search_id=search_id,
+                        category=category,
+                        city=city,
+                        requirements=requirements,
+                    )
+                    await self._emit(
+                        search_id,
+                        "supplier_ready",
+                        f"2GIS API: найдено компаний - {len(g_cards)}",
+                        {"source": "twogis", "count": len(g_cards)},
+                    )
+                    return g_cards, g_cnt, g_errors
 
-                deduped_ok = deduplicate_cards([*web_ok, *sensor_cards])
+                (
+                    (web_cands, web_queries, web_raw, web_errors),
+                    (maps_cands, maps_raw, maps_errors),
+                    (b2b_cands, b2b_queries, b2b_raw, b2b_errors),
+                    (sensor_cards, sensor_scanned, sensor_errors),
+                    (twogis_cards, twogis_scanned, twogis_errors),
+                ) = await asyncio.gather(
+                    _discover_web(),
+                    _discover_maps(),
+                    _discover_b2b(),
+                    _run_sensor(),
+                    _run_twogis(),
+                )
+
+                all_crawl_cands = self._merge_candidates_before_crawl(
+                    web_cands, maps_cands, b2b_cands
+                )
+                raw_chunks = web_raw + maps_raw + b2b_raw
+                all_discovery_errors = [
+                    *web_errors,
+                    *maps_errors,
+                    *b2b_errors,
+                    *sensor_errors,
+                    *twogis_errors,
+                ]
+
+                await self._emit(
+                    search_id,
+                    "discovery_done",
+                    f"Найдено кандидатов: {len(all_crawl_cands)} "
+                    f"(Web: {len(web_cands)}, Карты: {len(maps_cands)}, B2B: {len(b2b_cands)})",
+                    {
+                        "candidates_count": len(all_crawl_cands),
+                        "raw_count": raw_chunks,
+                        "errors": all_discovery_errors,
+                    },
+                )
+
+                if all_crawl_cands:
+                    sem = asyncio.Semaphore(5)
+                    raw_cards = await asyncio.gather(
+                        *[
+                            self._process_candidate(
+                                sem,
+                                http_client,
+                                search_id,
+                                cand,
+                                category,
+                                city,
+                                requirements,
+                            )
+                            for cand in all_crawl_cands
+                        ]
+                    )
+                    cards = [c for c in raw_cards if c is not None]
+                    crawl_ok = [c for c in cards if c.fetch_status == "ok"]
+                    failed_cards = [c for c in cards if c.fetch_status != "ok"]
+                else:
+                    crawl_ok = []
+                    failed_cards = []
+
+                crawled_cnt = len(all_crawl_cands)
+                all_queries = [*web_queries, *b2b_queries]
+                deduped_ok = deduplicate_cards([*crawl_ok, *sensor_cards, *twogis_cards])
 
                 if self.dadata_enricher.enabled and deduped_ok:
                     await self._emit(
@@ -374,7 +599,10 @@ class SearchOrchestrator:
                     dd_results = await asyncio.gather(
                         *[
                             self.dadata_enricher.enrich(
-                                http_client, card.inn, card.legal_name, city=city
+                                http_client,
+                                card.inn,
+                                card.legal_name or card.company_name,
+                                city=city,
                             )
                             for card in deduped_ok
                         ]
@@ -400,6 +628,8 @@ class SearchOrchestrator:
                                 dadata=card.dadata,
                                 requirements=requirements,
                                 product_assortment_summary=card.product_assortment_summary,
+                                rating=card.rating,
+                                reviews_count=card.reviews_count,
                             )
                             card.score = breakdown.total
                             card.score_breakdown = breakdown
@@ -412,17 +642,24 @@ class SearchOrchestrator:
 
             dadata_verified = sum(1 for c in final_ok if c.dadata is not None)
             sensor_saved = sum(1 for c in final_ok if c.source_type == "sensor")
+            maps_saved = sum(1 for c in final_ok if c.source_type == "maps")
+            b2b_saved = sum(1 for c in final_ok if c.source_type == "b2b")
+            twogis_saved = sum(1 for c in final_ok if c.source_type == "twogis")
             stats = {
                 "duration_sec": round(time.perf_counter() - t0, 2),
                 "raw_chunks": raw_chunks,
                 "candidates_crawled": crawled_cnt,
                 "relevant_saved": len(final_ok),
+                "maps_saved": maps_saved,
+                "b2b_saved": b2b_saved,
+                "twogis_scanned": twogis_scanned,
+                "twogis_saved": twogis_saved,
                 "sensor_rows_scanned": sensor_scanned,
                 "sensor_saved": sensor_saved,
                 "failed_sites": len(failed_cards),
                 "dadata_verified": dadata_verified,
-                "search_queries_used": web_queries,
-                "errors": [*web_errors, *sensor_errors],
+                "search_queries_used": all_queries,
+                "errors": all_discovery_errors,
             }
             await self.db.update_search_status(search_id, "completed", stats=stats)
             await self._emit(
@@ -507,6 +744,8 @@ class SearchOrchestrator:
                 dadata=profile,
                 requirements=requirements,
                 product_assortment_summary=cleaned.product_assortment_summary,
+                rating=existing.rating,
+                reviews_count=existing.reviews_count,
             )
             refreshed = SupplierCard(
                 id=existing.id,
@@ -538,6 +777,10 @@ class SearchOrchestrator:
                 is_stale=False,
                 fetch_status="ok",
                 subpages_crawled=crawl.subpages_crawled,
+                rating=existing.rating,
+                reviews_count=existing.reviews_count,
+                address=existing.address,
+                maps_url=existing.maps_url,
             )
             await self.db.update_supplier_card(refreshed)
             return await self.db.get_supplier(supplier_id)

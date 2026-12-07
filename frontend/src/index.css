@@ -1,13 +1,248 @@
 @import "tailwindcss";
 
+:root,
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f1f5f9;
+  --header-bg: #ffffff;
+  --card-bg: #ffffff;
+  --card-border: #e2e8f0;
+  --border-strong: #cbd5e1;
+  --surface: #f8fafc;
+  --surface-hover: #eef2f7;
+  --text: #0f172a;
+  --text-muted: #5b6b82;
+  --text-dim: #7b8aa0;
+  --primary: #4f46e5;
+  --primary-hover: #4338ca;
+  --primary-soft: rgba(79, 70, 229, 0.1);
+  --primary-border: rgba(79, 70, 229, 0.28);
+  --c-link: #4f46e5;
+  --c-green: #047857;
+  --c-amber: #b45309;
+  --c-sky: #0369a1;
+  --c-cyan: #0e7490;
+  --c-red: #dc2626;
+  --c-pink: #be185d;
+  --badge-green-bg: rgba(5, 150, 105, 0.11);
+  --badge-green-border: rgba(5, 150, 105, 0.28);
+  --badge-amber-bg: rgba(217, 119, 6, 0.12);
+  --badge-amber-border: rgba(217, 119, 6, 0.32);
+  --badge-sky-bg: rgba(3, 105, 161, 0.1);
+  --badge-sky-border: rgba(3, 105, 161, 0.26);
+  --badge-cyan-bg: rgba(14, 116, 144, 0.1);
+  --badge-cyan-border: rgba(14, 116, 144, 0.28);
+  --badge-red-bg: rgba(220, 38, 38, 0.1);
+  --badge-red-border: rgba(220, 38, 38, 0.28);
+  --shadow: rgba(15, 23, 42, 0.1);
+  --veil: rgba(15, 23, 42, 0.045);
+  --overlay: rgba(15, 23, 42, 0.45);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0f172a;
+  --header-bg: #0b1120;
+  --card-bg: #1e293b;
+  --card-border: #334155;
+  --border-strong: #475569;
+  --surface: #0f172a;
+  --surface-hover: #283548;
+  --text: #f8fafc;
+  --text-muted: #94a3b8;
+  --text-dim: #64748b;
+  --primary: #6366f1;
+  --primary-hover: #4f46e5;
+  --primary-soft: rgba(99, 102, 241, 0.2);
+  --primary-border: rgba(129, 140, 248, 0.4);
+  --c-link: #818cf8;
+  --c-green: #34d399;
+  --c-amber: #fbbf24;
+  --c-sky: #38bdf8;
+  --c-cyan: #22d3ee;
+  --c-red: #f87171;
+  --c-pink: #f472b6;
+  --badge-green-bg: rgba(16, 185, 129, 0.16);
+  --badge-green-border: rgba(52, 211, 153, 0.35);
+  --badge-amber-bg: rgba(245, 158, 11, 0.16);
+  --badge-amber-border: rgba(251, 191, 36, 0.35);
+  --badge-sky-bg: rgba(56, 189, 248, 0.16);
+  --badge-sky-border: rgba(56, 189, 248, 0.35);
+  --badge-cyan-bg: rgba(34, 211, 238, 0.16);
+  --badge-cyan-border: rgba(34, 211, 238, 0.35);
+  --badge-red-bg: rgba(248, 113, 113, 0.16);
+  --badge-red-border: rgba(248, 113, 113, 0.35);
+  --shadow: rgba(0, 0, 0, 0.42);
+  --veil: rgba(255, 255, 255, 0.05);
+  --overlay: rgba(2, 6, 23, 0.72);
+}
+
+:root[data-theme="beige"] {
+  color-scheme: light;
+  --bg: #f3ece0;
+  --header-bg: #fbf6ec;
+  --card-bg: #fcf8f0;
+  --card-border: #e2d6c3;
+  --border-strong: #cdbb9f;
+  --surface: #f7f0e3;
+  --surface-hover: #efe5d3;
+  --text: #3a2f26;
+  --text-muted: #7a6650;
+  --text-dim: #9a8670;
+  --primary: #b45f2b;
+  --primary-hover: #9a4f22;
+  --primary-soft: rgba(180, 95, 43, 0.13);
+  --primary-border: rgba(180, 95, 43, 0.34);
+  --c-link: #9a4f22;
+  --c-green: #2f7a4c;
+  --c-amber: #96600b;
+  --c-sky: #2b6a8a;
+  --c-cyan: #246c73;
+  --c-red: #b3341f;
+  --c-pink: #a8325a;
+  --badge-green-bg: rgba(63, 143, 95, 0.16);
+  --badge-green-border: rgba(63, 143, 95, 0.34);
+  --badge-amber-bg: rgba(194, 87, 12, 0.14);
+  --badge-amber-border: rgba(194, 87, 12, 0.32);
+  --badge-sky-bg: rgba(43, 106, 138, 0.13);
+  --badge-sky-border: rgba(43, 106, 138, 0.3);
+  --badge-cyan-bg: rgba(36, 108, 115, 0.13);
+  --badge-cyan-border: rgba(36, 108, 115, 0.3);
+  --badge-red-bg: rgba(179, 52, 31, 0.13);
+  --badge-red-border: rgba(179, 52, 31, 0.32);
+  --shadow: rgba(90, 60, 30, 0.14);
+  --veil: rgba(90, 60, 30, 0.055);
+  --overlay: rgba(45, 30, 15, 0.52);
+}
+
+:root[data-theme="nord"] {
+  color-scheme: dark;
+  --bg: #2e3440;
+  --header-bg: #272c36;
+  --card-bg: #3b4252;
+  --card-border: #4c566a;
+  --border-strong: #5b667d;
+  --surface: #2b303b;
+  --surface-hover: #434c5e;
+  --text: #eceff4;
+  --text-muted: #aab4c8;
+  --text-dim: #8591a8;
+  --primary: #4f7399;
+  --primary-hover: #436588;
+  --primary-soft: rgba(136, 192, 208, 0.18);
+  --primary-border: rgba(136, 192, 208, 0.42);
+  --c-link: #88c0d0;
+  --c-green: #a3be8c;
+  --c-amber: #ebcb8b;
+  --c-sky: #88c0d0;
+  --c-cyan: #8fbcbb;
+  --c-red: #ef8f97;
+  --c-pink: #d6a5cf;
+  --badge-green-bg: rgba(163, 190, 140, 0.18);
+  --badge-green-border: rgba(163, 190, 140, 0.38);
+  --badge-amber-bg: rgba(235, 203, 139, 0.18);
+  --badge-amber-border: rgba(235, 203, 139, 0.38);
+  --badge-sky-bg: rgba(136, 192, 208, 0.18);
+  --badge-sky-border: rgba(136, 192, 208, 0.38);
+  --badge-cyan-bg: rgba(143, 188, 187, 0.18);
+  --badge-cyan-border: rgba(143, 188, 187, 0.38);
+  --badge-red-bg: rgba(239, 143, 151, 0.18);
+  --badge-red-border: rgba(239, 143, 151, 0.38);
+  --shadow: rgba(0, 0, 0, 0.38);
+  --veil: rgba(255, 255, 255, 0.05);
+  --overlay: rgba(20, 24, 31, 0.72);
+}
+
+:root[data-theme="dracula"] {
+  color-scheme: dark;
+  --bg: #282a36;
+  --header-bg: #21222c;
+  --card-bg: #343746;
+  --card-border: #44475a;
+  --border-strong: #5a5e78;
+  --surface: #232532;
+  --surface-hover: #3d4054;
+  --text: #f8f8f2;
+  --text-muted: #aeb2cc;
+  --text-dim: #8186a6;
+  --primary: #7c4fe0;
+  --primary-hover: #6c40cc;
+  --primary-soft: rgba(189, 147, 249, 0.2);
+  --primary-border: rgba(189, 147, 249, 0.42);
+  --c-link: #bd93f9;
+  --c-green: #50fa7b;
+  --c-amber: #f1fa8c;
+  --c-sky: #8be9fd;
+  --c-cyan: #8be9fd;
+  --c-red: #ff7b7b;
+  --c-pink: #ff79c6;
+  --badge-green-bg: rgba(80, 250, 123, 0.16);
+  --badge-green-border: rgba(80, 250, 123, 0.36);
+  --badge-amber-bg: rgba(255, 184, 108, 0.18);
+  --badge-amber-border: rgba(255, 184, 108, 0.4);
+  --badge-sky-bg: rgba(139, 233, 253, 0.16);
+  --badge-sky-border: rgba(139, 233, 253, 0.36);
+  --badge-cyan-bg: rgba(139, 233, 253, 0.16);
+  --badge-cyan-border: rgba(139, 233, 253, 0.36);
+  --badge-red-bg: rgba(255, 123, 123, 0.16);
+  --badge-red-border: rgba(255, 123, 123, 0.38);
+  --shadow: rgba(0, 0, 0, 0.44);
+  --veil: rgba(255, 255, 255, 0.05);
+  --overlay: rgba(18, 19, 26, 0.75);
+}
+
+:root[data-theme="forest"] {
+  color-scheme: dark;
+  --bg: #0f1a14;
+  --header-bg: #0b140f;
+  --card-bg: #16261d;
+  --card-border: #264233;
+  --border-strong: #356048;
+  --surface: #0d1812;
+  --surface-hover: #1f3a2b;
+  --text: #ecf6ef;
+  --text-muted: #8fb09b;
+  --text-dim: #6c8d78;
+  --primary: #177f54;
+  --primary-hover: #126c47;
+  --primary-soft: rgba(35, 145, 90, 0.24);
+  --primary-border: rgba(95, 220, 154, 0.38);
+  --c-link: #58d6a0;
+  --c-green: #5fdc9a;
+  --c-amber: #f0c75e;
+  --c-sky: #5cc6e8;
+  --c-cyan: #58d6a0;
+  --c-red: #f0786f;
+  --c-pink: #ee9bc6;
+  --badge-green-bg: rgba(95, 220, 154, 0.17);
+  --badge-green-border: rgba(95, 220, 154, 0.38);
+  --badge-amber-bg: rgba(240, 199, 94, 0.17);
+  --badge-amber-border: rgba(240, 199, 94, 0.38);
+  --badge-sky-bg: rgba(92, 198, 232, 0.16);
+  --badge-sky-border: rgba(92, 198, 232, 0.36);
+  --badge-cyan-bg: rgba(88, 214, 160, 0.16);
+  --badge-cyan-border: rgba(88, 214, 160, 0.36);
+  --badge-red-bg: rgba(240, 120, 111, 0.17);
+  --badge-red-border: rgba(240, 120, 111, 0.38);
+  --shadow: rgba(0, 0, 0, 0.48);
+  --veil: rgba(255, 255, 255, 0.05);
+  --overlay: rgba(6, 13, 9, 0.76);
+}
+
 @layer base {
   body {
-    font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-    background-color: #f8fafc;
-    color: #0f172a;
+    font-family: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background-color: var(--bg);
+    color: var(--text);
+    transition: background-color 0.18s ease, color 0.18s ease;
   }
 
   .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .mono-nums {
+    font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
     font-variant-numeric: tabular-nums;
   }
 }

@@ -40,11 +40,15 @@ def _track_task(request: Request, coro) -> asyncio.Task:
 async def healthz(request: Request) -> dict:
     """Service health and configuration summary (no secrets)."""
     settings = request.app.state.settings
+    has_gemini = bool(settings.gemini_api_key.strip())
     return {
         "status": "ok",
         "dadata_configured": bool(settings.dadata_api_key.strip()),
-        "gemini_configured": bool(settings.gemini_api_key.strip()),
+        "gemini_configured": has_gemini,
+        "maps_configured": has_gemini,
+        "b2b_configured": has_gemini,
         "sensor_configured": bool(settings.sensor_readonly_database_url.strip()),
+        "twogis_configured": bool(settings.twogis_api_key.strip()),
         "models": {
             "discovery": settings.gemini_discovery_model,
             "extract": settings.gemini_extract_model,
@@ -261,6 +265,8 @@ async def export_search_csv(search_id: str, request: Request) -> Response:
             "ИНН",
             "Статус ЕГРЮЛ (DaData)",
             "Лет на рынке",
+            "Рейтинг",
+            "Адрес",
             "Заметки",
         ]
     )
@@ -283,6 +289,8 @@ async def export_search_csv(search_id: str, request: Request) -> Response:
                 s.inn or "",
                 s.dadata.status if s.dadata else "",
                 s.dadata.age_years if s.dadata and s.dadata.age_years is not None else "",
+                f"{s.rating:.1f}" if s.rating is not None else "",
+                s.address or "",
                 s.notes,
             ]
         )
@@ -357,6 +365,9 @@ async def draft_supplier_rfq(
         city=search.city,
         channel=payload.channel,
         custom_requirements=payload.custom_requirements or search.requirements,
+        company_name=payload.company_name,
+        volume_and_frequency=payload.volume_and_frequency,
+        delivery_address=payload.delivery_address,
     )
 
 

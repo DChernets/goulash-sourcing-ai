@@ -93,3 +93,36 @@ def test_semantic_requirements_delivery_and_moq() -> None:
         requirements=["доставка", "мелкий опт"],
     )
     assert bd.risk_flags == []
+
+
+def test_rating_bonus_adds_points_within_legal_cap() -> None:
+    without_rating = score_supplier(
+        "wholesaler",
+        "Самара",
+        ["Самара"],
+        ["+7 (846) 200-00-00"],
+        [],
+        [],
+        None,
+        None,
+        None,
+        [],
+        None,
+    )
+    with_rating = score_supplier(
+        "wholesaler",
+        "Самара",
+        ["Самара"],
+        ["+7 (846) 200-00-00"],
+        [],
+        [],
+        None,
+        None,
+        None,
+        [],
+        None,
+        rating=4.7,
+        reviews_count=42,
+    )
+    assert with_rating.total == without_rating.total + 4
+    assert any("рейтинг 4.7" in c.reason for c in with_rating.components)

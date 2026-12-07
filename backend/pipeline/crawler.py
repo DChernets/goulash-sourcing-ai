@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import re
 from dataclasses import dataclass, field
-from urllib.parse import urljoin, urlparse
+from urllib.parse import parse_qs, urljoin, urlparse
 
 import httpx
 import trafilatura
@@ -82,8 +82,32 @@ SKIP_EXTENSIONS = (
 PHONE_RE = re.compile(
     r"(?:\+7|8|7)[\s\-\(]*\(?\d{3}\)?[\s\-]*\d{3}[\s\-]*\d{2}[\s\-]*\d{2}"
 )
+EMAIL_RE = re.compile(r"[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}")
+TG_MENTION_OR_LINK_RE = re.compile(
+    r"(?:https?://)?(?:www\.)?(?:t\.me|telegram\.me)/([A-Za-z0-9_]{4,})"
+)
+WA_LINK_RE = re.compile(r"(?:https?://)?(?:www\.)?wa\.me/(\d{7,15})")
 INN_RE = re.compile(r"ИНН\s*[:№]?\s*\d{10,12}", re.IGNORECASE)
 OGRN_RE = re.compile(r"ОГРН(?:ИП)?\s*[:№]?\s*\d{13,15}", re.IGNORECASE)
+
+IGNORED_EMAIL_DOMAINS = {
+    "example.com",
+    "example.ru",
+    "domain.com",
+    "sentry.io",
+    "wixpress.com",
+}
+IGNORED_EMAIL_SUFFIXES = (".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".css", ".js")
+IGNORED_TG_HANDLES = {"share", "iv", "addstickers", "joinchat", "proxy", "s"}
+BOT_PROTECTION_MARKERS = (
+    "проверяем ваше соединение",
+    "ddos-guard",
+    "just a moment",
+    "enable javascript and cookies",
+    "вы не робот",
+    "доступ ограничен",
+    "service temporarily unavailable",
+)
 
 MAX_LLM_CONTEXT_CHARS = 18000
 MAX_RAW_TEXT_CHARS = 120000
@@ -109,6 +133,64 @@ class CrawlResult:
     dom_inns: list[str] = field(default_factory=list)
 
 
+def _normalize_extracted_messenger(raw_href: str) -> str | None:
+    """Convert tg://, telegram.me, and api.whatsapp.com URLs into canonical https links."""
+    href = (raw_href or "").strip()
+    if not href:
+        return None
+    low = href.lower()
+    if low.startswith("tg://resolve"):
+        qs = parse_qs(urlparse(href).query)
+        dom = (qs.get("domain") or [""])[0].strip().lstrip("@")
+        if dom and dom.lower() not in IGNORED_TG_HANDLES:
+            return f"https://t.me/{dom}"
+        return None
+    if "t.me/" in low or "telegram.me/" in low:
+        m = TG_MENTION_OR_LINK_RE.search(href)
+        if m:
+            handle = m.group(1)
+            if handle.lower() == "s":
+                # Handle public channel preview links like t.me/s/channel
+                tail = href.split("/s/", 1)[-1].split("?")[0].split("/")[0].strip()
+                if tail and tail.lower() not in IGNORED_TG_HANDLES:
+                    return f"https://t.me/{tail}"
+                return None
+            if handle.lower() not in IGNORED_TG_HANDLES:
+                return f"https://t.me/{handle}"
+        return None
+    if "wa.me/" in low:
+        m = WA_LINK_RE.search(href)
+        if m:
+            return f"https://wa.me/{m.group(1)}"
+        return None
+    if "whatsapp.com/" in low:
+        qs = parse_qs(urlparse(href).query)
+        raw_phone = (qs.get("phone") or [""])[0]
+        digits = re.sub(r"\D", "", raw_phone)
+        if len(digits) >= 7:
+            return f"https://wa.me/{digits}"
+        return None
+    return None
+
+
+def _filter_valid_emails(candidates: list[str]) -> list[str]:
+    result: list[str] = []
+    seen: set[str] = set()
+    for raw in candidates:
+        addr = raw.strip().strip(".,;:)>\"'").lower()
+        if "@" not in addr:
+            continue
+        dom = addr.split("@", 1)[1]
+        if "." not in dom or dom in IGNORED_EMAIL_DOMAINS:
+            continue
+        if any(addr.endswith(suf) for suf in IGNORED_EMAIL_SUFFIXES):
+            continue
+        if addr not in seen:
+            seen.add(addr)
+            result.append(addr)
+    return result
+
+
 def _extract_page_signals(html: str) -> dict:
     soup = BeautifulSoup(html, "html.parser")
 
@@ -127,8 +209,12 @@ def _extract_page_signals(html: str) -> dict:
             phone = href.split(":", 1)[1].strip()
             if phone:
                 tel_links.append(phone)
-        elif any(m in lower for m in ("t.me/", "wa.me/", "api.whatsapp.com")):
-            messenger_links.append(href)
+        elif any(
+            m in lower for m in ("t.me/", "telegram.me/", "tg://resolve", "wa.me/", "whatsapp.com/")
+        ):
+            normalized = _normalize_extracted_messenger(href)
+            if normalized:
+                messenger_links.append(normalized)
 
     footer_chunks: list[str] = []
     for footer in soup.find_all("footer"):
@@ -143,6 +229,13 @@ def _extract_page_signals(html: str) -> dict:
     visible_text = clean_soup.get_text(" ", strip=True)
 
     phones_regex = PHONE_RE.findall(visible_text)
+    emails_regex = EMAIL_RE.findall(f"{visible_text}\n{footer_text}")
+    for m in TG_MENTION_OR_LINK_RE.findall(visible_text):
+        if m.lower() not in IGNORED_TG_HANDLES:
+            messenger_links.append(f"https://t.me/{m}")
+    for m in WA_LINK_RE.findall(visible_text):
+        messenger_links.append(f"https://wa.me/{m}")
+
     inns = INN_RE.findall(visible_text)
     ogrns = OGRN_RE.findall(visible_text)
 
@@ -157,7 +250,7 @@ def _extract_page_signals(html: str) -> dict:
     return {
         "main_text": main_text,
         "visible_text": visible_text,
-        "mailto_links": list(dict.fromkeys(mailto_links))[:10],
+        "mailto_links": _filter_valid_emails([*mailto_links, *emails_regex])[:10],
         "tel_links": list(dict.fromkeys(tel_links))[:10],
         "messenger_links": list(dict.fromkeys(messenger_links))[:10],
         "phones_regex": list(dict.fromkeys(p.strip() for p in phones_regex))[:10],
@@ -258,15 +351,26 @@ async def _fetch_single_page(client: httpx.AsyncClient, url: str) -> dict:
 
     html = resp.text
     soup_check = BeautifulSoup(html, "html.parser")
+    title_text = (soup_check.title.string or "").strip() if soup_check.title else ""
     for tag in soup_check(["script", "style", "noscript", "svg"]):
         tag.decompose()
-    vis_len = len(soup_check.get_text(" ", strip=True))
+    visible_str = soup_check.get_text(" ", strip=True)
+    vis_len = len(visible_str)
+    title_and_vis = f"{title_text} {visible_str[:600]}".lower()
+    if vis_len < 1500 and any(marker in title_and_vis for marker in BOT_PROTECTION_MARKERS):
+        return {
+            "url": url,
+            "final_url": str(resp.url),
+            "outcome": "bot_protected",
+            "error_detail": "Сайт закрыт антибот-проверкой",
+            "html": "",
+        }
     if len(html) > 2000 and vis_len < 250:
         return {
             "url": url,
             "final_url": str(resp.url),
             "outcome": "js_shell",
-            "error_detail": f"HTML len={len(html)}, visible text len={vis_len}",
+            "error_detail": "Страница загружается только через JavaScript",
             "html": html,
         }
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import uuid
 from datetime import UTC, datetime
 from typing import Literal
@@ -190,6 +191,17 @@ async def compare_suppliers(
     )
 
 
+def strip_template_placeholders(text: str) -> str:
+    """Guarantee zero square-bracket template placeholders remain in generated outreach."""
+    cleaned = re.sub(r"\[[^\]]{1,100}\]", "", text)
+    cleaned = re.sub(r"[ \t]*-[ \t]*([.,!?;:])", r"\1", cleaned)
+    cleaned = re.sub(r"[ \t]{2,}", " ", cleaned)
+    cleaned = re.sub(r"[ \t]+([.,!?;:])", r"\1", cleaned)
+    lines = [ln.rstrip() for ln in cleaned.splitlines()]
+    joined = "\n".join(lines)
+    return re.sub(r"\n{3,}", "\n\n", joined).strip()
+
+
 async def generate_rfq(
     genai_client: genai.Client,
     model: str,
@@ -198,10 +210,33 @@ async def generate_rfq(
     city: str,
     channel: Literal["telegram", "email"],
     custom_requirements: list[str] | None = None,
+    company_name: str = "",
+    volume_and_frequency: str = "",
+    delivery_address: str = "",
 ) -> RfqResponse:
     """Draft a concise B2B RFQ message asking specifically for missing procurement fields."""
     missing = compute_missing_fields(supplier, city, category=category)
     extra_reqs = [r.strip() for r in (custom_requirements or []) if r.strip()]
+
+    buyer_company = company_name.strip()
+    volume_text = volume_and_frequency.strip()
+    address_text = delivery_address.strip()
+
+    company_line = (
+        f"Представься от имени компании: \"{buyer_company}\"."
+        if buyer_company
+        else "Представься кратко как сеть ресторанов доставки (HoReCa)."
+    )
+    volume_line = (
+        f"Укажи планируемый объём и периодичность: \"{volume_text}\"."
+        if volume_text
+        else (
+            "Про объём напиши нейтрально одной фразой без скобок: "
+            "\"планируем регулярные оптовые закупки, объём и график согласуем "
+            "после изучения прайса\"."
+        )
+    )
+    delivery_target = address_text or city
 
     channel_hint = (
         "Короткое сообщение для Telegram/WhatsApp (3-6 строк, без темы письма, "
@@ -211,10 +246,12 @@ async def generate_rfq(
     )
 
     prompt = (
-        "Ты закупщик сети ресторанов доставки. "
-        "Напиши запрос коммерческого предложения (RFQ) поставщику.\n"
+        "Ты закупщик в сегменте HoReCa и ресторанов доставки. "
+        "Напиши готовый к отправке запрос коммерческого предложения (RFQ) поставщику.\n"
         f"Поставщик: {supplier.company_name} ({supplier.domain}).\n"
-        f"Товар: \"{category}\", город доставки: {city}.\n"
+        f"Товар: \"{category}\", город/адрес доставки: {delivery_target}.\n"
+        f"{company_line}\n"
+        f"{volume_line}\n"
         f"Формат: {channel_hint}\n"
         f"Что уже известно с сайта: цена={supplier.price_info or 'нет'}, "
         f"MOQ={supplier.min_order or 'нет'}, доставка={supplier.delivery_terms or 'нет'}.\n"
@@ -227,8 +264,8 @@ async def generate_rfq(
         "- Используй только обычный дефис \"-\" и прямые кавычки \"...\".\n"
         "- Упоминай Меркурий/ВСД только для продукции животного происхождения "
         "(мясо, рыба, молочная продукция/сыр), НЕ упоминай их для упаковки или бакалеи.\n"
-        "- Не придумывай объёмы закупки от имени клиента - "
-        "оставь краткий плейсхолдер или ориентир."
+        "- НИКОГДА не оставляй квадратные скобки [...] или заглушки вроде [указать объём]. "
+        "Текст должен быть полностью готов к немедленной отправке."
     )
 
     resp = await genai_client.aio.models.generate_content(
@@ -242,10 +279,13 @@ async def generate_rfq(
     )
     raw = _RfqDraftRaw.model_validate_json(resp.text)
 
+    cleaned_subject = strip_template_placeholders(raw.subject) if raw.subject else None
+    cleaned_message = strip_template_placeholders(raw.message)
+
     return RfqResponse(
         supplier_id=supplier.id,
         channel=channel,
-        subject=raw.subject if channel == "email" else None,
-        message=raw.message.strip(),
+        subject=cleaned_subject if channel == "email" else None,
+        message=cleaned_message,
         missing_fields=missing,
     )

@@ -14,6 +14,7 @@ from google import genai
 from backend.api.routes import router
 from backend.config import Settings, build_genai_client
 from backend.connectors.sensor_telegram import SensorTelegramConnector
+from backend.connectors.twogis import TwoGisConnector
 from backend.enrichment.dadata import DaDataEnricher
 from backend.pipeline.orchestrator import ProgressBus, SearchOrchestrator
 from backend.storage.db import Database
@@ -36,6 +37,7 @@ def create_app(
         model=cfg.gemini_extract_model,
         max_offers=cfg.max_sensor_offers,
     )
+    twogis_connector = TwoGisConnector(api_key=cfg.twogis_api_key)
     orchestrator = SearchOrchestrator(
         settings=cfg,
         db=db,
@@ -43,6 +45,7 @@ def create_app(
         genai_client=client,
         dadata_enricher=enricher,
         sensor_connector=sensor_connector,
+        twogis_connector=twogis_connector,
     )
 
     @asynccontextmanager

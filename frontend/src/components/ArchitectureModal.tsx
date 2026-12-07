@@ -9,89 +9,90 @@ export function ArchitectureModal({ open, onClose }: ArchitectureModalProps) {
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4" onClick={onClose}>
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--overlay)] p-4"
+      onClick={onClose}
+    >
       <div
-        className="flex max-h-[90vh] w-full max-w-3xl flex-col rounded-2xl bg-white shadow-2xl"
+        className="flex max-h-[90vh] w-full max-w-3xl flex-col rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] text-[var(--text)] shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start justify-between gap-3 border-b border-slate-200 px-5 py-4">
+        <div className="flex items-start justify-between gap-3 border-b border-[var(--card-border)] px-5 py-4">
           <div>
-            <h2 className="text-base font-semibold text-slate-900">
+            <h2 className="text-base font-bold text-[var(--text)]">
               Как устроен Goulash Sourcing AI
             </h2>
-            <p className="mt-0.5 text-xs text-slate-500">
-              Архитектура конвейера от поискового запроса до решения, с кем связываться первым
+            <p className="mt-0.5 text-xs text-[var(--text-muted)]">
+              Пайплайн от поискового запроса до решения, кому из поставщиков написать первым
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Закрыть описание архитектуры"
-            className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+            className="rounded-lg p-1 text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text)]"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
-        <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4 text-xs leading-relaxed text-slate-700">
+        <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4 text-xs leading-relaxed text-[var(--text)]">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div className="rounded-xl border border-slate-200 p-3.5">
-              <div className="flex items-center gap-2 font-semibold text-slate-900">
-                <Sparkles className="h-4 w-4 text-teal-600" />
-                <span>1. Multi-source Discovery</span>
+            <div className="rounded-xl border border-[var(--card-border)] bg-[var(--surface)] p-3.5">
+              <div className="flex items-center gap-2 font-bold text-[var(--text)]">
+                <Sparkles className="h-4 w-4 text-[var(--c-link)]" />
+                <span>1. Мультиисточный поиск (4+ канала)</span>
               </div>
-              <p className="mt-1.5 text-slate-600">
-                Gemini Search Grounding находит реальные B2B-домены под товар и город, а коннектор{" "}
-                <strong>Telegram · Sensor</strong> параллельно ищет свежие предложения в
-                оптовых и HoReCa Telegram-чатах (16 профильных чатов в мониторинге). Далее краулер
-                забирает главную и до 4 подстраниц сайтов.
+              <p className="mt-1.5 text-[var(--text-muted)]">
+                Параллельно работают: поиск по сайтам (Web), <strong>Google Maps</strong> (локальные
+                оптовые базы, склады, телефон и рейтинг), <strong>B2B-каталоги и заводы</strong>, а
+                также живые офферы из 16 оптовых Telegram-чатов через <strong>Sensor</strong>. Домены
+                мусорных соцсетей и агрегаторов отсекаются до обхода; опционально подключается 2GIS API.
               </p>
             </div>
 
-            <div className="rounded-xl border border-slate-200 p-3.5">
-              <div className="flex items-center gap-2 font-semibold text-slate-900">
-                <ShieldCheck className="h-4 w-4 text-emerald-600" />
-                <span>2. Кодовые проверки (без галлюцинаций)</span>
+            <div className="rounded-xl border border-[var(--card-border)] bg-[var(--surface)] p-3.5">
+              <div className="flex items-center gap-2 font-bold text-[var(--text)]">
+                <ShieldCheck className="h-4 w-4 text-[var(--c-green)]" />
+                <span>2. Кодовая верификация фактов</span>
               </div>
-              <p className="mt-1.5 text-slate-600">
-                Каждая извлечённая карточка проходит детерминированную проверку кодом: контрольная
-                сумма ИНН ФНС (10/12 цифр), сверка цитат с реальным текстом страниц, нормализация
-                телефонов и фильтрация маркетинговой воды вместо цен.
+              <p className="mt-1.5 text-[var(--text-muted)]">
+                Телефоны, email, Telegram/WhatsApp ссылки, ИНН (контрольная сумма ФНС 10/12 цифр) и
+                цитаты проверяются кодом против реального текста и DOM-ссылок страницы. Выдуманные LLM
+                контакты и рекламная вода вместо цен отбрасываются автоматически.
               </p>
             </div>
 
-            <div className="rounded-xl border border-slate-200 p-3.5">
-              <div className="flex items-center gap-2 font-semibold text-slate-900">
-                <Database className="h-4 w-4 text-sky-600" />
-                <span>3. Обогащение через DaData (ЕГРЮЛ)</span>
+            <div className="rounded-xl border border-[var(--card-border)] bg-[var(--surface)] p-3.5">
+              <div className="flex items-center gap-2 font-bold text-[var(--text)]">
+                <Database className="h-4 w-4 text-[var(--c-sky)]" />
+                <span>3. Проверка ЕГРЮЛ (DaData)</span>
               </div>
-              <p className="mt-1.5 text-slate-600">
-                По подтверждённому ИНН (или однозначному юрлицу + городу) подтягиваются статус в
-                ЕГРЮЛ, возраст компании, ОКВЭД и руководитель. Проблемные юрлица получают явный
-                риск-флаг и штраф к скорингу.
+              <p className="mt-1.5 text-[var(--text-muted)]">
+                По подтверждённому ИНН или названию с привязкой к городу подтягиваются статус в ЕГРЮЛ,
+                стаж компании, основной ОКВЭД и руководитель. Организации в ликвидации/банкротстве
+                получают явный риск-флаг и штраф -40 баллов.
               </p>
             </div>
 
-            <div className="rounded-xl border border-slate-200 p-3.5">
-              <div className="flex items-center gap-2 font-semibold text-slate-900">
-                <Layers className="h-4 w-4 text-amber-600" />
-                <span>4. Поддержка решения и расширяемость</span>
+            <div className="rounded-xl border border-[var(--card-border)] bg-[var(--surface)] p-3.5">
+              <div className="flex items-center gap-2 font-bold text-[var(--text)]">
+                <Layers className="h-4 w-4 text-[var(--c-amber)]" />
+                <span>4. Помощь в решении и прямой RFQ</span>
               </div>
-              <p className="mt-1.5 text-slate-600">
-                Детерминированный скоринг (0-100), сравнение 2-4 поставщиков side-by-side и
-                генератор адресного запроса КП только на недостающие поля. Архитектура коннекторов
-                готова к подключению 2GIS, Telegram-чатов (Sensor) и базы поставщиков ERP Goulash.
+              <p className="mt-1.5 text-[var(--text-muted)]">
+                Блок "Кому написать первым" ранжирует поставщиков под выбранный приоритет закупщика
+                (Сбалансированный / Надёжность / Цена и MOQ / Быстрый контакт). По каждому баллу
+                доступен пошаговый разбор, а запрос КП открывает Telegram/WhatsApp/Email в один клик.
               </p>
             </div>
           </div>
 
-          <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
-            <div className="font-semibold text-slate-900">Почему выбран веб-интерфейс + REST/SSE API</div>
-            <p className="mt-1 text-slate-600">
-              Закупщику ресторана нужно сравнивать несколько поставщиков таблицей, проверять
-              основания и вести шортлист с заметками - для этого веб-таблица объективно удобнее
-              чата. При этом бэкенд отдаёт открытый REST API (`/docs`), чтобы модуль можно было
-              встроить прямо в интерфейс Goulash ERP или вызывать агентами.
+          <div className="rounded-xl border border-[var(--card-border)] bg-[var(--surface)] p-3.5">
+            <div className="font-bold text-[var(--text)]">Интеграция с ERP Goulash через REST / SSE</div>
+            <p className="mt-1 text-[var(--text-muted)]">
+              Веб-интерфейс решает ежедневную работу закупщика, а открытый OpenAPI (`/docs`) позволяет
+              встроить поиск, скоринг и генерацию RFQ прямо в интерфейс закупщика внутри Goulash ERP.
             </p>
           </div>
         </div>

@@ -17,10 +17,10 @@ export const STATUS_LABELS: Record<SupplierStatus, string> = {
 };
 
 export const STATUS_STYLES: Record<SupplierStatus, string> = {
-  new: "bg-slate-100 text-slate-700 border-slate-200",
-  shortlist: "bg-emerald-50 text-emerald-700 border-emerald-200",
-  rfq_sent: "bg-sky-50 text-sky-700 border-sky-200",
-  rejected: "bg-rose-50 text-rose-700 border-rose-200",
+  new: "bg-[var(--surface)] text-[var(--text-muted)] border-[var(--card-border)]",
+  shortlist: "bg-[var(--badge-green-bg)] text-[var(--c-green)] border-[var(--badge-green-border)]",
+  rfq_sent: "bg-[var(--badge-sky-bg)] text-[var(--c-sky)] border-[var(--badge-sky-border)]",
+  rejected: "bg-[var(--badge-red-bg)] text-[var(--c-red)] border-[var(--badge-red-border)]",
 };
 
 export const DADATA_STATUS_LABELS: Record<string, string> = {
@@ -71,7 +71,69 @@ export function telHref(phone: string): string {
 
 export function messengerLabel(url: string): string {
   const low = url.toLowerCase();
-  if (low.includes("t.me/")) return `TG: ${url.replace(/^https?:\/\/(www\.)?t\.me\//i, "@")}`;
+  if (low.includes("t.me/")) {
+    return `TG: ${url.replace(/^https?:\/\/(www\.)?t\.me\//i, "@").split(/[?/]/)[0]}`;
+  }
   if (low.includes("wa.me/") || low.includes("whatsapp")) return "WhatsApp";
   return url;
+}
+
+export interface ParsedTelegramLink {
+  handle: string;
+  isBot: boolean;
+  openUrl: string;
+  prefilledUrl: (text: string) => string;
+}
+
+export function parseTelegramLink(url: string): ParsedTelegramLink | null {
+  const m = url.match(/t\.me\/([A-Za-z0-9_]+)/i);
+  if (!m) return null;
+  const handle = m[1];
+  const isBot = handle.toLowerCase().endsWith("bot");
+  const base = `https://t.me/${handle}`;
+  return {
+    handle,
+    isBot,
+    openUrl: base,
+    prefilledUrl: (text: string) =>
+      isBot ? base : `${base}?text=${encodeURIComponent(text.slice(0, 1200))}`,
+  };
+}
+
+export function buildWhatsAppSendUrl(url: string, text: string): string | null {
+  const m = url.match(/wa\.me\/(\d{7,15})/i);
+  if (!m) return null;
+  return `https://wa.me/${m[1]}?text=${encodeURIComponent(text.slice(0, 1200))}`;
+}
+
+export function buildMailtoUrl(email: string, subject: string, body: string): string {
+  const params = new URLSearchParams();
+  if (subject) params.set("subject", subject);
+  if (body) params.set("body", body);
+  return `mailto:${email}?${params.toString()}`;
+}
+
+export function humanizeFetchError(fetchStatus: string, detail?: string): string {
+  if (fetchStatus === "ssl_error") {
+    return "Ошибка SSL-сертификата на сервере поставщика";
+  }
+  if (fetchStatus === "timeout") {
+    return "Сайт не ответил вовремя (превышен таймаут)";
+  }
+  if (fetchStatus === "js_shell") {
+    return "Страница загружается только в браузере (JS/SPA)";
+  }
+  if (fetchStatus === "bot_protected") {
+    return "Сайт закрыт антибот-проверкой (DDoS-Guard / Cloudflare)";
+  }
+  if (fetchStatus === "http_error_403" || fetchStatus === "http_error_401") {
+    return "Сайт отклонил автоматический запрос (HTTP 403)";
+  }
+  if (fetchStatus.startsWith("http_error_")) {
+    const code = fetchStatus.replace("http_error_", "");
+    return `Сайт вернул ошибку HTTP ${code}`;
+  }
+  return detail && !detail.includes("_ssl.c") && !detail.includes("HTML len=")
+    ? detail
+    : "Сайт недоступен при автоматическом обходе";
 }

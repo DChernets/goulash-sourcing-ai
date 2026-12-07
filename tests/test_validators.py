@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
+from backend.connectors.web_discovery import classify_domain
+from backend.pipeline.crawler import BOT_PROTECTION_MARKERS
 from backend.pipeline.extractor import ExtractedEvidenceQuoteRaw, ExtractedSupplierRaw
 from backend.pipeline.scorer import score_supplier
 from backend.pipeline.validators import (
@@ -185,3 +187,46 @@ def test_deduplicate_cards_merges_by_phone() -> None:
     assert deduped[0].inn == "7707449675"
     assert deduped[0].min_order == "от 5000 руб"
     assert deduped[0].price_info == "от 200 ₽/кг"
+
+
+def test_validate_rejects_hallucinated_contacts() -> None:
+    raw = ExtractedSupplierRaw(
+        company_name="РеалСыр",
+        is_relevant_supplier=True,
+        supplier_type="wholesaler",
+        phones=["+7 (495) 999-88-77", "+7 (495) 111-22-33"],
+        emails=["fake@hallucinated.ru", "sales@realcheese.ru"],
+        messengers=[
+            "https://t.me/fake_invented_bot",
+            "@real_cheese_sales",
+            "https://t.me/share?url=https://realcheese.ru",
+            "tg://resolve?domain=real_cheese_support",
+            "https://api.whatsapp.com/send?phone=79995554433",
+        ],
+    )
+    source = (
+        "ООО РеалСыр. Звоните +7 495 111-22-33 или пишите sales@realcheese.ru, "
+        "Telegram: @real_cheese_sales."
+    )
+    cleaned = validate_and_clean_extraction(
+        raw=raw,
+        full_source_text=source,
+        base_url="https://realcheese.ru",
+        domain="realcheese.ru",
+        dom_messengers=["https://t.me/real_cheese_support", "https://wa.me/79995554433"],
+    )
+    assert cleaned.phones == ["+7 (495) 111-22-33"]
+    assert cleaned.emails == ["sales@realcheese.ru"]
+    assert "https://t.me/real_cheese_sales" in cleaned.messengers
+    assert "https://t.me/real_cheese_support" in cleaned.messengers
+    assert "https://wa.me/79995554433" in cleaned.messengers
+    assert not any("fake_invented_bot" in m for m in cleaned.messengers)
+    assert not any("t.me/share" in m for m in cleaned.messengers)
+
+
+def test_classify_domain_filters_aggregators_and_vk_ru() -> None:
+    for excluded in ("vk.ru", "yandex.ru", "2gis.ru", "optlist.ru", "e1.ru"):
+        assert classify_domain(excluded) == "social_or_media"
+    assert classify_domain("supl.biz") == "b2b_catalog"
+    assert classify_domain("prodservice.ru") == "direct_site"
+    assert any("ddos-guard" in m for m in BOT_PROTECTION_MARKERS)

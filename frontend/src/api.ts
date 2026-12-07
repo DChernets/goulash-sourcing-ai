@@ -73,7 +73,13 @@ export function refreshSupplier(supplierId: string): Promise<SupplierCard> {
 
 export function generateRfq(
   supplierId: string,
-  payload: { channel: "telegram" | "email"; custom_requirements: string[] },
+  payload: {
+    channel: "telegram" | "email";
+    company_name?: string;
+    volume_and_frequency?: string;
+    delivery_address?: string;
+    custom_requirements: string[];
+  },
 ): Promise<RfqResponse> {
   return requestJson<RfqResponse>(`/api/suppliers/${encodeURIComponent(supplierId)}/rfq`, {
     method: "POST",

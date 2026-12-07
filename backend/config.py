@@ -24,6 +24,7 @@ class Settings(BaseSettings):
     gemini_proxy_url: str = ""
     dadata_api_key: str = ""
     sensor_readonly_database_url: str = ""
+    twogis_api_key: str = ""
 
     gemini_discovery_model: str = "gemini-3.5-flash-lite"
     gemini_extract_model: str = "gemini-3.5-flash-lite"
@@ -32,6 +33,8 @@ class Settings(BaseSettings):
     database_path: str = "./data/goulash.db"
     stale_after_days: int = 7
     max_crawl_sites: int = 8
+    max_maps_places: int = 8
+    max_b2b_sites: int = 5
     max_subpages_per_site: int = 4
     max_sensor_offers: int = 5
 

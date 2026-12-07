@@ -20,12 +20,21 @@ import {
 } from "./api";
 import { ArchitectureModal } from "./components/ArchitectureModal";
 import { CompareModal } from "./components/CompareModal";
+import { DecisionBanner } from "./components/DecisionBanner";
 import { Header } from "./components/Header";
 import { RfqModal } from "./components/RfqModal";
 import { SearchBar } from "./components/SearchBar";
 import { SearchProgress } from "./components/SearchProgress";
 import { SupplierCardRow } from "./components/SupplierCardRow";
 import { SupplierDrawer } from "./components/SupplierDrawer";
+import {
+  type BuyerPrefs,
+  DEFAULT_BUYER_PREFS,
+  type DecisionPriority,
+  buildDecisionRecommendation,
+  evaluateSupplierWithPriority,
+} from "./decision";
+import { type AppTheme, applyTheme, getSavedTheme } from "./themes";
 import type {
   CompareResponse,
   HealthResponse,
@@ -36,11 +45,22 @@ import type {
   SupplierCard,
   SupplierStatus,
 } from "./types";
+import { humanizeFetchError } from "./utils";
 
-type FilterKey = "all" | "sensor" | "egrul" | "price" | "moq" | "docs" | "shortlist";
+type FilterKey =
+  | "all"
+  | "maps"
+  | "b2b"
+  | "sensor"
+  | "egrul"
+  | "price"
+  | "moq"
+  | "docs"
+  | "shortlist";
 type SortKey = "score" | "age" | "contacts";
 
 export function App() {
+  const [theme, setTheme] = useState<AppTheme["key"]>(() => getSavedTheme());
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [searches, setSearches] = useState<SearchSummary[]>([]);
   const [activeSearch, setActiveSearch] = useState<SearchDetail | null>(null);
@@ -54,6 +74,8 @@ export function App() {
   );
   const streamCleanupRef = useRef<(() => void) | null>(null);
 
+  const [priority, setPriority] = useState<DecisionPriority>("balanced");
+  const [buyerPrefs, setBuyerPrefs] = useState<BuyerPrefs>(DEFAULT_BUYER_PREFS);
   const [filterKey, setFilterKey] = useState<FilterKey>("all");
   const [sortKey, setSortKey] = useState<SortKey>("score");
   const [showFailedSites, setShowFailedSites] = useState(false);
@@ -64,6 +86,10 @@ export function App() {
   const [refreshingSupplierId, setRefreshingSupplierId] = useState<string | null>(null);
   const [rfqSupplier, setRfqSupplier] = useState<SupplierCard | null>(null);
   const [archOpen, setArchOpen] = useState(false);
+
+  useEffect(() => {
+    applyTheme(theme);
+  }, [theme]);
 
   const loadSearchDetail = async (searchId: string) => {
     setLoadingDetail(true);
@@ -87,13 +113,16 @@ export function App() {
     void listSearches()
       .then((items) => {
         setSearches(items);
-        const firstDone = items.find((s) => s.status === "completed" && s.suppliers_count > 0) || items[0];
+        const firstDone =
+          items.find((s) => s.status === "completed" && s.suppliers_count > 0) || items[0];
         if (firstDone) {
           void loadSearchDetail(firstDone.id);
         }
       })
       .catch((err) => {
-        setErrorBanner(err instanceof Error ? err.message : "Не удалось загрузить историю поисков");
+        setErrorBanner(
+          err instanceof Error ? err.message : "Не удалось загрузить историю поисков",
+        );
       });
 
     return () => {
@@ -202,8 +231,18 @@ export function App() {
     [activeSearch],
   );
 
-  const visibleSuppliers = useMemo(() => {
-    const filtered = okSuppliers.filter((s) => {
+  const evaluatedOk = useMemo(
+    () => okSuppliers.map((s) => evaluateSupplierWithPriority(s, priority, buyerPrefs)),
+    [okSuppliers, priority, buyerPrefs],
+  );
+
+  const recommendation = useMemo(() => buildDecisionRecommendation(evaluatedOk), [evaluatedOk]);
+
+  const visibleEvaluated = useMemo(() => {
+    const filtered = evaluatedOk.filter((ev) => {
+      const s = ev.supplier;
+      if (filterKey === "maps") return s.source_type === "maps" || s.source_type === "twogis";
+      if (filterKey === "b2b") return s.source_type === "b2b";
       if (filterKey === "sensor") return s.source_type === "sensor";
       if (filterKey === "egrul") return s.dadata !== null;
       if (filterKey === "price") return Boolean(s.price_info);
@@ -215,16 +254,18 @@ export function App() {
 
     return [...filtered].sort((a, b) => {
       if (sortKey === "age") {
-        return (b.dadata?.age_years ?? -1) - (a.dadata?.age_years ?? -1);
+        return (b.supplier.dadata?.age_years ?? -1) - (a.supplier.dadata?.age_years ?? -1);
       }
       if (sortKey === "contacts") {
-        const ca = a.phones.length + a.emails.length + a.messengers.length;
-        const cb = b.phones.length + b.emails.length + b.messengers.length;
+        const ca =
+          a.supplier.phones.length + a.supplier.emails.length + a.supplier.messengers.length;
+        const cb =
+          b.supplier.phones.length + b.supplier.emails.length + b.supplier.messengers.length;
         return cb - ca || b.score - a.score;
       }
       return b.score - a.score;
     });
-  }, [okSuppliers, filterKey, sortKey]);
+  }, [evaluatedOk, filterKey, sortKey]);
 
   const drawerSupplier = useMemo(
     () => (activeSearch?.suppliers || []).find((s) => s.id === drawerSupplierId) || null,
@@ -239,6 +280,8 @@ export function App() {
   const filterCounts = useMemo(
     () => ({
       all: okSuppliers.length,
+      maps: okSuppliers.filter((s) => s.source_type === "maps" || s.source_type === "twogis").length,
+      b2b: okSuppliers.filter((s) => s.source_type === "b2b").length,
       sensor: okSuppliers.filter((s) => s.source_type === "sensor").length,
       egrul: okSuppliers.filter((s) => s.dadata !== null).length,
       price: okSuppliers.filter((s) => Boolean(s.price_info)).length,
@@ -249,22 +292,42 @@ export function App() {
     [okSuppliers],
   );
 
+  const leader1Id = recommendation.primary?.item.supplier.id;
+  const leader2Id = recommendation.backup?.item.supplier.id;
+
+  const handleCompareTop3 = () => {
+    const topIds = [...evaluatedOk]
+      .filter((item) => item.supplier.status !== "rejected")
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 3)
+      .map((item) => item.supplier.id);
+    if (topIds.length >= 2) {
+      setCompareIds(topIds);
+      setCompareOpen(true);
+    }
+  };
+
   return (
-    <div className="min-h-screen bg-slate-50 pb-20">
-      <Header health={health} onOpenArchitecture={() => setArchOpen(true)} />
+    <div className="min-h-screen bg-[var(--bg)] pb-24 text-[var(--text)]">
+      <Header
+        health={health}
+        theme={theme}
+        onChangeTheme={setTheme}
+        onOpenArchitecture={() => setArchOpen(true)}
+      />
 
       <main className="mx-auto max-w-7xl space-y-5 px-4 py-5 sm:px-6">
         <SearchBar
           searches={searches}
           activeSearchId={activeSearch?.id ?? null}
           isSearching={isSearching}
-          sensorConfigured={health?.sensor_configured ?? false}
+          health={health}
           onSubmitSearch={(payload) => void handleCreateSearch(payload)}
           onSelectSearch={(sid) => void loadSearchDetail(sid)}
         />
 
         {errorBanner ? (
-          <div className="flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-800">
+          <div className="flex items-center gap-2 rounded-xl border border-[var(--badge-red-border)] bg-[var(--badge-red-bg)] px-4 py-3 text-xs font-medium text-[var(--c-red)]">
             <AlertCircle className="h-4 w-4 shrink-0" />
             <span>{errorBanner}</span>
           </div>
@@ -280,26 +343,36 @@ export function App() {
 
         {activeSearch && !isSearching ? (
           <section className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--card-border)] bg-[var(--card-bg)] px-4 py-3 shadow-[0_2px_12px_var(--shadow)]">
               <div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <h1 className="text-base font-semibold text-slate-900">
+                  <h1 className="text-base font-bold text-[var(--text)]">
                     {activeSearch.category} - {activeSearch.city}
                   </h1>
-                  <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-700 tabular-nums">
+                  <span className="mono-nums rounded-full border border-[var(--card-border)] bg-[var(--surface)] px-2.5 py-0.5 text-xs font-semibold text-[var(--text)]">
                     Найдено: {okSuppliers.length}
                   </span>
+                  {filterCounts.maps > 0 ? (
+                    <span className="mono-nums rounded-full border border-[var(--badge-amber-border)] bg-[var(--badge-amber-bg)] px-2.5 py-0.5 text-xs font-semibold text-[var(--c-amber)]">
+                      Карты: {filterCounts.maps}
+                    </span>
+                  ) : null}
+                  {filterCounts.b2b > 0 ? (
+                    <span className="mono-nums rounded-full border border-[var(--primary-border)] bg-[var(--primary-soft)] px-2.5 py-0.5 text-xs font-semibold text-[var(--c-link)]">
+                      B2B: {filterCounts.b2b}
+                    </span>
+                  ) : null}
                   {filterCounts.sensor > 0 ? (
-                    <span className="rounded-full bg-cyan-50 px-2.5 py-0.5 text-xs font-medium text-cyan-800 tabular-nums">
+                    <span className="mono-nums rounded-full border border-[var(--badge-cyan-border)] bg-[var(--badge-cyan-bg)] px-2.5 py-0.5 text-xs font-semibold text-[var(--c-cyan)]">
                       Telegram: {filterCounts.sensor}
                     </span>
                   ) : null}
-                  <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-700 tabular-nums">
+                  <span className="mono-nums rounded-full border border-[var(--badge-green-border)] bg-[var(--badge-green-bg)] px-2.5 py-0.5 text-xs font-semibold text-[var(--c-green)]">
                     ЕГРЮЛ: {filterCounts.egrul}
                   </span>
                 </div>
                 {activeSearch.requirements.length > 0 ? (
-                  <p className="mt-0.5 text-xs text-slate-500">
+                  <p className="mt-0.5 text-xs text-[var(--text-muted)]">
                     Требования: {activeSearch.requirements.join(", ")}
                   </p>
                 ) : null}
@@ -309,7 +382,7 @@ export function App() {
                 <button
                   type="button"
                   onClick={() => void handleRefreshActiveSearch()}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--card-border)] bg-[var(--surface)] px-3 py-1.5 text-xs font-semibold text-[var(--text)] hover:bg-[var(--surface-hover)]"
                 >
                   <RefreshCw className="h-3.5 w-3.5" />
                   <span>Обновить выдачу</span>
@@ -317,7 +390,7 @@ export function App() {
                 {okSuppliers.length > 0 ? (
                   <a
                     href={getExportCsvUrl(activeSearch.id)}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--card-border)] bg-[var(--surface)] px-3 py-1.5 text-xs font-semibold text-[var(--text)] hover:bg-[var(--surface-hover)]"
                   >
                     <Download className="h-3.5 w-3.5" />
                     <span>Экспорт CSV</span>
@@ -327,11 +400,30 @@ export function App() {
             </div>
 
             {okSuppliers.length > 0 ? (
+              <DecisionBanner
+                priority={priority}
+                prefs={buyerPrefs}
+                recommendation={recommendation}
+                onChangePriority={setPriority}
+                onChangePrefs={setBuyerPrefs}
+                onOpenRfq={(sup) => setRfqSupplier(sup)}
+                onOpenDetails={(sup) => setDrawerSupplierId(sup.id)}
+                onCompareTop3={handleCompareTop3}
+              />
+            ) : null}
+
+            {okSuppliers.length > 0 ? (
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-1.5">
                   {(
                     [
                       ["all", `Все (${filterCounts.all})`],
+                      ...(filterCounts.maps > 0
+                        ? ([["maps", `Карты (${filterCounts.maps})`]] as [FilterKey, string][])
+                        : []),
+                      ...(filterCounts.b2b > 0
+                        ? ([["b2b", `B2B-площадки (${filterCounts.b2b})`]] as [FilterKey, string][])
+                        : []),
                       ...(filterCounts.sensor > 0
                         ? ([["sensor", `Telegram · Sensor (${filterCounts.sensor})`]] as [
                             FilterKey,
@@ -349,10 +441,10 @@ export function App() {
                       key={key}
                       type="button"
                       onClick={() => setFilterKey(key)}
-                      className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
+                      className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition ${
                         filterKey === key
-                          ? "border-teal-600 bg-teal-600 text-white"
-                          : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                          ? "border-[var(--primary)] bg-[var(--primary)] text-white"
+                          : "border-[var(--card-border)] bg-[var(--card-bg)] text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text)]"
                       }`}
                     >
                       {label}
@@ -361,14 +453,14 @@ export function App() {
                 </div>
 
                 <div className="flex items-center gap-2 text-xs">
-                  <span className="text-slate-500">Сортировка:</span>
+                  <span className="text-[var(--text-muted)]">Сортировка:</span>
                   <select
                     aria-label="Сортировка поставщиков"
                     value={sortKey}
                     onChange={(e) => setSortKey(e.target.value as SortKey)}
-                    className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 focus:border-teal-600 focus:outline-none"
+                    className="rounded-lg border border-[var(--card-border)] bg-[var(--card-bg)] px-2.5 py-1.5 text-xs font-semibold text-[var(--text)] focus:border-[var(--primary)] focus:outline-none"
                   >
-                    <option value="score">По оценке (сначала лучшие)</option>
+                    <option value="score">По оценке (под выбранный приоритет)</option>
                     <option value="age">По стажу юрлица (ЕГРЮЛ)</option>
                     <option value="contacts">По числу контактов</option>
                   </select>
@@ -377,38 +469,49 @@ export function App() {
             ) : null}
 
             {loadingDetail ? (
-              <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-xs text-slate-500">
+              <div className="rounded-xl border border-[var(--card-border)] bg-[var(--card-bg)] p-8 text-center text-xs text-[var(--text-muted)]">
                 Загружаем карточки поставщиков...
               </div>
-            ) : visibleSuppliers.length > 0 ? (
+            ) : visibleEvaluated.length > 0 ? (
               <div className="space-y-3">
-                {visibleSuppliers.map((sup) => (
-                  <SupplierCardRow
-                    key={sup.id}
-                    supplier={sup}
-                    selectedForCompare={compareIds.includes(sup.id)}
-                    compareDisabled={compareIds.length >= 4}
-                    onToggleCompare={toggleCompare}
-                    onOpenDetails={(card) => setDrawerSupplierId(card.id)}
-                    onOpenRfq={(card) => setRfqSupplier(card)}
-                    onChangeStatus={(id, st) => void handlePatchSupplier(id, { status: st })}
-                  />
-                ))}
+                {visibleEvaluated.map((ev) => {
+                  const sup = ev.supplier;
+                  const rankIndex =
+                    sup.id === leader1Id ? 0 : sup.id === leader2Id ? 1 : null;
+                  return (
+                    <SupplierCardRow
+                      key={sup.id}
+                      supplier={sup}
+                      displayScore={ev.score}
+                      displayComponents={ev.components}
+                      priority={priority}
+                      rankIndex={rankIndex}
+                      selectedForCompare={compareIds.includes(sup.id)}
+                      compareDisabled={compareIds.length >= 4}
+                      onToggleCompare={toggleCompare}
+                      onOpenDetails={(card) => setDrawerSupplierId(card.id)}
+                      onOpenRfq={(card) => setRfqSupplier(card)}
+                      onChangeStatus={(id, st) => void handlePatchSupplier(id, { status: st })}
+                    />
+                  );
+                })}
               </div>
             ) : (
-              <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-xs text-slate-500">
-                По выбранному фильтру поставщиков нет. Попробуйте сбросить фильтр или запустить новый поиск.
+              <div className="rounded-xl border border-[var(--card-border)] bg-[var(--card-bg)] p-8 text-center text-xs text-[var(--text-muted)]">
+                По выбранному фильтру поставщиков нет. Сбросьте фильтр или запустите новый поиск.
               </div>
             )}
 
             {failedSuppliers.length > 0 ? (
-              <div className="rounded-xl border border-slate-200 bg-white">
+              <div className="rounded-xl border border-[var(--card-border)] bg-[var(--card-bg)]">
                 <button
                   type="button"
                   onClick={() => setShowFailedSites((v) => !v)}
-                  className="flex w-full items-center justify-between px-4 py-3 text-left text-xs font-medium text-slate-600 hover:bg-slate-50"
+                  className="flex w-full items-center justify-between px-4 py-3 text-left text-xs font-medium text-[var(--text-muted)] hover:bg-[var(--veil)]"
                 >
-                  <span>Недоступные сайты при обходе ({failedSuppliers.length})</span>
+                  <span>
+                    Сайты, которые не удалось прочитать автоматически ({failedSuppliers.length})
+                  </span>
                   {showFailedSites ? (
                     <ChevronUp className="h-4 w-4" />
                   ) : (
@@ -416,19 +519,19 @@ export function App() {
                   )}
                 </button>
                 {showFailedSites ? (
-                  <div className="divide-y divide-slate-100 border-t border-slate-100 px-4 py-2 text-xs">
+                  <div className="divide-y divide-[var(--card-border)] border-t border-[var(--card-border)] px-4 py-2 text-xs">
                     {failedSuppliers.map((f) => (
                       <div key={f.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
                         <a
                           href={f.source_url}
                           target="_blank"
                           rel="noreferrer"
-                          className="font-medium text-teal-700 hover:underline"
+                          className="font-semibold text-[var(--c-link)] hover:underline"
                         >
                           {f.domain}
                         </a>
-                        <span className="text-slate-500">
-                          {f.fetch_status}: {f.product_assortment_summary}
+                        <span className="text-[var(--text-muted)]">
+                          {humanizeFetchError(f.fetch_status, f.product_assortment_summary)}
                         </span>
                       </div>
                     ))}
@@ -441,15 +544,16 @@ export function App() {
       </main>
 
       {compareIds.length >= 1 ? (
-        <div className="fixed inset-x-0 bottom-4 z-40 mx-auto flex max-w-xl items-center justify-between gap-3 rounded-2xl border border-slate-300 bg-slate-900 px-4 py-3 text-xs text-white shadow-xl">
+        <div className="fixed inset-x-0 bottom-4 z-40 mx-auto flex max-w-xl items-center justify-between gap-3 rounded-2xl border border-[var(--border-strong)] bg-[var(--header-bg)] px-4 py-3 text-xs text-[var(--text)] shadow-2xl">
           <div>
-            Выбрано для сравнения: <span className="font-bold">{compareIds.length}</span> (нужно 2-4)
+            Выбрано для сравнения: <span className="mono-nums font-bold">{compareIds.length}</span>{" "}
+            (нужно 2-4)
           </div>
           <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={() => setCompareIds([])}
-              className="rounded-lg px-2.5 py-1.5 text-slate-300 hover:bg-slate-800 hover:text-white"
+              className="rounded-lg px-2.5 py-1.5 text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text)]"
             >
               Сбросить
             </button>
@@ -457,7 +561,7 @@ export function App() {
               type="button"
               disabled={compareIds.length < 2}
               onClick={() => setCompareOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-teal-500 px-3.5 py-1.5 font-semibold text-slate-950 transition hover:bg-teal-400 disabled:cursor-not-allowed disabled:bg-slate-700 disabled:text-slate-400"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--primary)] px-3.5 py-1.5 font-semibold text-white transition hover:bg-[var(--primary-hover)] disabled:cursor-not-allowed disabled:opacity-45"
             >
               <Scale className="h-3.5 w-3.5" />
               <span>Сравнить выбранных</span>
@@ -477,6 +581,7 @@ export function App() {
 
       <RfqModal
         supplier={rfqSupplier}
+        searchCity={activeSearch?.city || "Москва"}
         defaultRequirements={activeSearch?.requirements || []}
         onClose={() => setRfqSupplier(null)}
         onMarkRfqSent={async (id, status) => {
