@@ -178,3 +178,37 @@ def test_telegram_entity_kind_scoring() -> None:
     assert any("TG-канал (только чтение)" in c.reason for c in channel_bd.components)
     assert any("личный TG" in c.reason for c in person_bd.components)
     assert person_bd.total == channel_bd.total + 4
+
+
+def test_region_match_classification_and_flags() -> None:
+    base = dict(
+        supplier_type="wholesaler",
+        phones=["+7 900 000-00-00"],
+        emails=[],
+        messengers=[],
+        min_order=None,
+        price_info=None,
+        certificates_and_compliance=[],
+        dadata=None,
+        requirements=[],
+    )
+    local = score_supplier(
+        target_city="Владивосток", city_or_regions=["Владивосток"], delivery_terms=None, **base
+    )
+    assert local.region_match == "local"
+    assert not any("не подтверждена" in f for f in local.risk_flags)
+
+    federal = score_supplier(
+        target_city="Владивосток",
+        city_or_regions=["Санкт-Петербург"],
+        delivery_terms=None,
+        **base,
+    )
+    assert federal.region_match == "federal"
+    assert any("доставка в г. Владивосток не подтверждена" in f for f in federal.risk_flags)
+
+    unknown = score_supplier(
+        target_city="Владивосток", city_or_regions=[], delivery_terms=None, **base
+    )
+    assert unknown.region_match == "unknown"
+    assert any("Регион работы не ясен" in f for f in unknown.risk_flags)

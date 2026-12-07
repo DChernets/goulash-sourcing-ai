@@ -117,6 +117,7 @@ class ScoreBreakdown(BaseModel):
     total: int
     components: list[ScoreComponent]
     risk_flags: list[str] = Field(default_factory=list)
+    region_match: Literal["local", "federal", "unknown"] = "unknown"
 
 
 class SupplierCard(BaseModel):

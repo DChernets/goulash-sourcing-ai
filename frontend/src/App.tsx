@@ -41,6 +41,7 @@ import {
   type BuyerPrefs,
   DEFAULT_BUYER_PREFS,
   type DecisionPriority,
+  type EvaluatedSupplier,
   PRIORITY_OPTIONS,
   buildDecisionRecommendation,
   evaluateSupplierWithPriority,
@@ -371,6 +372,17 @@ export function App() {
     [activeSearch, drawerSupplierId],
   );
 
+  const regionGroups = useMemo(() => {
+    const byMatch = (match: "local" | "federal" | "unknown") =>
+      visibleEvaluated.filter((ev) => (ev.supplier.score_breakdown.region_match ?? "unknown") === match);
+    const groups = [
+      { key: "local" as const, title: `Местные поставщики — ${activeSearch?.city || ""}`, items: byMatch("local") },
+      { key: "federal" as const, title: "Федеральные поставщики (доставка по РФ)", items: byMatch("federal") },
+      { key: "unknown" as const, title: "Регион работы не подтверждён", items: byMatch("unknown") },
+    ];
+    return groups.filter((g) => g.items.length > 0);
+  }, [visibleEvaluated, activeSearch]);
+
   const compareSuppliersList = useMemo(
     () => okSuppliers.filter((s) => compareIds.includes(s.id)),
     [okSuppliers, compareIds],
@@ -395,6 +407,29 @@ export function App() {
   const leader2Id = recommendation.backup?.item.supplier.id;
   const activePrefsCount = Object.values(buyerPrefs).filter(Boolean).length;
   const totalFilterBadge = activePrefsCount + (sourceFilter !== "all" ? 1 : 0);
+
+  const renderSupplierRow = (ev: EvaluatedSupplier) => {
+    const sup = ev.supplier;
+    const rankIndex = sup.id === leader1Id ? 0 : sup.id === leader2Id ? 1 : null;
+    return (
+      <SupplierCardRow
+        key={sup.id}
+        supplier={sup}
+        displayScore={ev.score}
+        displayComponents={ev.components}
+        priority={priority}
+        rankIndex={rankIndex}
+        selectedForCompare={compareIds.includes(sup.id)}
+        compareDisabled={compareIds.length >= 4}
+        checkingReviews={checkingReviewsId !== null && checkingReviewsId === sup.id}
+        onToggleCompare={toggleCompare}
+        onOpenDetails={(card) => setDrawerSupplierId(card.id)}
+        onOpenRfq={(card) => setRfqSupplier(card)}
+        onChangeStatus={(id, st) => void handlePatchSupplier(id, { status: st })}
+        onCheckReviews={(id) => void handleCheckSupplierReviews(id)}
+      />
+    );
+  };
 
   const handleCompareTop3 = () => {
     const topIds = [...evaluatedOk]
@@ -786,31 +821,23 @@ export function App() {
                 Загружаем карточки поставщиков...
               </div>
             ) : visibleEvaluated.length > 0 ? (
-              <div className="space-y-3">
-                {visibleEvaluated.map((ev) => {
-                  const sup = ev.supplier;
-                  const rankIndex =
-                    sup.id === leader1Id ? 0 : sup.id === leader2Id ? 1 : null;
-                  return (
-                    <SupplierCardRow
-                      key={sup.id}
-                      supplier={sup}
-                      displayScore={ev.score}
-                      displayComponents={ev.components}
-                      priority={priority}
-                      rankIndex={rankIndex}
-                      selectedForCompare={compareIds.includes(sup.id)}
-                      compareDisabled={compareIds.length >= 4}
-                      checkingReviews={checkingReviewsId !== null && checkingReviewsId === sup.id}
-                      onToggleCompare={toggleCompare}
-                      onOpenDetails={(card) => setDrawerSupplierId(card.id)}
-                      onOpenRfq={(card) => setRfqSupplier(card)}
-                      onChangeStatus={(id, st) => void handlePatchSupplier(id, { status: st })}
-                      onCheckReviews={(id) => void handleCheckSupplierReviews(id)}
-                    />
-                  );
-                })}
-              </div>
+              regionGroups.length > 1 ? (
+                <div className="space-y-5">
+                  {regionGroups.map((group) => (
+                    <div key={group.key} className="space-y-3">
+                      <div className="flex items-center justify-between px-1">
+                        <h3 className="text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                          {group.title}
+                        </h3>
+                        <span className="text-xs text-[var(--text-muted)]">{group.items.length}</span>
+                      </div>
+                      {group.items.map(renderSupplierRow)}
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="space-y-3">{visibleEvaluated.map(renderSupplierRow)}</div>
+              )
             ) : (
               <div className="surface-card rounded-xl p-8 text-center text-xs text-[var(--text-muted)]">
                 По выбранным фильтрам поставщиков нет. Сбросьте фильтры или выберите вкладку "Все".

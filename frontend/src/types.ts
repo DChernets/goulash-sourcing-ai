@@ -102,6 +102,7 @@ export interface ScoreBreakdown {
   total: number;
   components: ScoreComponent[];
   risk_flags: string[];
+  region_match?: "local" | "federal" | "unknown";
 }
 
 export interface SupplierCard {

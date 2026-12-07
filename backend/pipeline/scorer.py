@@ -35,7 +35,7 @@ def _score_region(
     city_or_regions: list[str],
     delivery_terms: str | None,
     dadata: DaDataProfile | None,
-) -> ScoreComponent:
+) -> tuple[ScoreComponent, str]:
     stem = _city_stem(target_city)
     haystack = " ".join(
         [
@@ -46,27 +46,36 @@ def _score_region(
     ).lower().replace("ё", "е")
 
     if stem and stem in haystack:
-        return ScoreComponent(
-            key="region_match",
-            label="Регион работы",
-            points=15,
-            max_points=15,
-            reason=f"Подтверждена работа / доставка по г. {target_city}",
+        return (
+            ScoreComponent(
+                key="region_match",
+                label="Регион работы",
+                points=15,
+                max_points=15,
+                reason=f"Подтверждена работа / доставка по г. {target_city}",
+            ),
+            "local",
         )
     if any(marker in haystack for marker in ("россия", "рф", "вся рф", "снг")) or city_or_regions:
-        return ScoreComponent(
+        return (
+            ScoreComponent(
+                key="region_match",
+                label="Регион работы",
+                points=8,
+                max_points=15,
+                reason="Указана федеральная доставка или другие регионы РФ",
+            ),
+            "federal",
+        )
+    return (
+        ScoreComponent(
             key="region_match",
             label="Регион работы",
-            points=8,
+            points=0,
             max_points=15,
-            reason="Указана федеральная доставка или другие регионы РФ",
-        )
-    return ScoreComponent(
-        key="region_match",
-        label="Регион работы",
-        points=0,
-        max_points=15,
-        reason="Регион работы явно не указан",
+            reason="Регион работы явно не указан",
+        ),
+        "unknown",
     )
 
 
@@ -104,7 +113,18 @@ def score_supplier(
         )
     )
 
-    components.append(_score_region(target_city, city_or_regions, delivery_terms, dadata))
+    region_component, region_match = _score_region(
+        target_city, city_or_regions, delivery_terms, dadata
+    )
+    components.append(region_component)
+    if region_match == "federal":
+        risk_flags.append(
+            f"Поставщик из другого региона РФ: доставка в г. {target_city} не подтверждена сайтом"
+        )
+    elif region_match == "unknown":
+        risk_flags.append(
+            f"Регион работы не ясен: доставка в г. {target_city} не подтверждена"
+        )
 
     has_wa = any("wa.me/" in m.lower() or "whatsapp" in m.lower() for m in messengers)
     tg_list = telegram_contacts or []
@@ -241,4 +261,6 @@ def score_supplier(
         raw_total -= 8
 
     total = max(0, min(100, raw_total))
-    return ScoreBreakdown(total=total, components=components, risk_flags=risk_flags)
+    return ScoreBreakdown(
+        total=total, components=components, risk_flags=risk_flags, region_match=region_match
+    )

@@ -38,5 +38,6 @@ cd frontend && npm run build
 - **ProgressBus lifecycle:** `ProgressBus.close()` (`backend/pipeline/orchestrator.py`) must pop both subscriber queues and buffered history; late SSE subscribers get a synthetic terminal event from DB status in `routes.stream_search_progress`.
 - **CSV export hardening:** Free-text cells from web sources go through `_csv_safe` (`backend/api/routes.py`) to block Excel formula injection; deterministic phone/email columns are exempt.
 - **Search concurrency quota:** `MAX_CONCURRENT_SEARCHES_PER_USER` (`backend/main.py`, enforced in `routes.create_search`/`refresh_search` via `Database.count_active_searches`) caps parallel Gemini-cost pipeline runs per user.
+- **Region tiering:** `_score_region` (`backend/pipeline/scorer.py`) classifies every card as `local`/`federal`/`unknown` into `ScoreBreakdown.region_match`; non-local cards carry an unconfirmed-delivery risk flag, and the SPA groups results into sections («Местные», «Федеральные», «Регион не подтверждён») instead of hard-filtering.
 - **Logging:** Failures in enrichment/orchestration paths must be logged via `logging.getLogger(__name__)`, never silently swallowed; HTTP requests log through the `goulash` logger in `backend/main.py`.
 - **LoginThrottle memory bound:** `LoginThrottle._prune_stale` bounds tracked keys; do not remove the prune call from `register_failure`.
