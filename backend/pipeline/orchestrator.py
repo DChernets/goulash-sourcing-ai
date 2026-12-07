@@ -24,6 +24,7 @@ from backend.connectors.web_discovery import WebDiscoveryConnector
 from backend.enrichment.dadata import DaDataEnricher
 from backend.pipeline.crawler import build_http_client, crawl_supplier_site
 from backend.pipeline.extractor import extract_supplier_structured
+from backend.pipeline.reviews import fetch_supplier_reputation
 from backend.pipeline.scorer import score_supplier
 from backend.pipeline.telegram_verify import extract_tme_handle, verify_telegram_handles
 from backend.pipeline.validators import (
@@ -128,7 +129,7 @@ class SearchOrchestrator:
         summary = (
             ". ".join(summary_parts)
             if summary_parts
-            else f"Оптовая компания в г. {city} (Google Maps)"
+            else f"Оптовая компания в г. {city} (Карты и справочники)"
         )
 
         evidence: list[EvidenceQuote] = []
@@ -232,6 +233,30 @@ class SearchOrchestrator:
         ) as proxied:
             yield proxied
 
+    @staticmethod
+    def _rescore_card(card: SupplierCard, city: str, requirements: list[str]) -> None:
+        breakdown = score_supplier(
+            supplier_type=card.supplier_type,
+            target_city=city,
+            city_or_regions=card.city_or_regions,
+            phones=card.phones,
+            emails=card.emails,
+            messengers=card.messengers,
+            delivery_terms=card.delivery_terms,
+            min_order=card.min_order,
+            price_info=card.price_info,
+            certificates_and_compliance=card.certificates_and_compliance,
+            dadata=card.dadata,
+            requirements=requirements,
+            product_assortment_summary=card.product_assortment_summary,
+            rating=card.rating,
+            reviews_count=card.reviews_count,
+            telegram_contacts=card.telegram_contacts,
+            reputation=card.reputation,
+        )
+        card.score = breakdown.total
+        card.score_breakdown = breakdown
+
     async def _verify_and_rescore_cards(
         self,
         http_client: httpx.AsyncClient,
@@ -258,29 +283,36 @@ class SearchOrchestrator:
             )
             card.messengers = cleaned_urls
             card.telegram_contacts = tg_contacts
-            breakdown = score_supplier(
-                supplier_type=card.supplier_type,
-                target_city=city,
-                city_or_regions=card.city_or_regions,
-                phones=card.phones,
-                emails=card.emails,
-                messengers=card.messengers,
-                delivery_terms=card.delivery_terms,
-                min_order=card.min_order,
-                price_info=card.price_info,
-                certificates_and_compliance=card.certificates_and_compliance,
-                dadata=card.dadata,
-                requirements=requirements,
-                product_assortment_summary=card.product_assortment_summary,
-                rating=card.rating,
-                reviews_count=card.reviews_count,
-                telegram_contacts=card.telegram_contacts,
-            )
-            card.score = breakdown.total
-            card.score_breakdown = breakdown
+            self._rescore_card(card, city, requirements)
 
         async with self._tme_http_client(http_client) as tme_client:
             await asyncio.gather(*[_verify_one(c, tme_client) for c in cards if c.messengers])
+
+    async def _enrich_reputation_for_cards(
+        self,
+        http_client: httpx.AsyncClient,
+        cards: list[SupplierCard],
+        city: str,
+        requirements: list[str],
+    ) -> None:
+        """Fetch grounded public reviews for Top-N suppliers without failing the search."""
+        if not cards:
+            return
+
+        async def _one(card: SupplierCard) -> None:
+            try:
+                card.reputation = await fetch_supplier_reputation(
+                    self.genai_client,
+                    http_client,
+                    model=self.settings.gemini_extract_model,
+                    supplier=card,
+                    city=city,
+                )
+                self._rescore_card(card, city, requirements)
+            except Exception:
+                return
+
+        await asyncio.gather(*[_one(c) for c in cards])
 
     async def _process_candidate(
         self,
@@ -332,7 +364,7 @@ class SearchOrchestrator:
                         requirements=requirements,
                         site_note=(
                             f"Сайт {candidate.domain} недоступен при обходе; "
-                            "данные из Google Maps"
+                            "данные из Карт и справочников"
                         ),
                     )
                 breakdown = score_supplier(
@@ -711,6 +743,18 @@ class SearchOrchestrator:
 
                 final_ok = deduplicate_cards(deduped_ok)
                 await self._verify_and_rescore_cards(http_client, final_ok, city, requirements)
+                final_ok.sort(key=lambda c: c.score, reverse=True)
+                if final_ok:
+                    top_for_reviews = final_ok[:3]
+                    await self._emit(
+                        search_id,
+                        "site_progress",
+                        "Проверяем отзывы в сети для Топ-3 поставщиков...",
+                        {"stage": "reviews", "count": len(top_for_reviews)},
+                    )
+                    await self._enrich_reputation_for_cards(
+                        http_client, top_for_reviews, city, requirements
+                    )
                 final_cards = final_ok + failed_cards
                 final_cards.sort(key=lambda c: c.score, reverse=True)
                 for card in final_cards:
@@ -827,6 +871,7 @@ class SearchOrchestrator:
                 rating=existing.rating,
                 reviews_count=existing.reviews_count,
                 telegram_contacts=tg_contacts,
+                reputation=existing.reputation,
             )
             refreshed = SupplierCard(
                 id=existing.id,
@@ -863,6 +908,30 @@ class SearchOrchestrator:
                 reviews_count=existing.reviews_count,
                 address=existing.address,
                 maps_url=existing.maps_url,
+                reputation=existing.reputation,
             )
             await self.db.update_supplier_card(refreshed)
             return await self.db.get_supplier(supplier_id)
+
+    async def check_supplier_reviews(self, supplier_id: str) -> SupplierCard | None:
+        """Fetch grounded web reviews for one supplier, rescore, and persist."""
+        existing = await self.db.get_supplier(supplier_id)
+        if not existing:
+            return None
+        search = await self.db.get_search(existing.search_id)
+        fallback_city = existing.city_or_regions[0] if existing.city_or_regions else ""
+        city = search.city if search else fallback_city
+        requirements = search.requirements if search else []
+
+        async with build_http_client(timeout=10.0) as http_client:
+            reputation = await fetch_supplier_reputation(
+                self.genai_client,
+                http_client,
+                model=self.settings.gemini_extract_model,
+                supplier=existing,
+                city=city,
+            )
+        existing.reputation = reputation
+        self._rescore_card(existing, city, requirements)
+        await self.db.update_supplier_card(existing)
+        return await self.db.get_supplier(supplier_id)

@@ -44,10 +44,12 @@ export function ArchitectureModal({ open, onClose }: ArchitectureModalProps) {
                 <span>1. Мультиисточный поиск (4+ канала)</span>
               </div>
               <p className="mt-1.5 text-[var(--text-muted)]">
-                Параллельно работают: поиск по сайтам (Web), <strong>Google Maps</strong> (локальные
-                оптовые базы, склады, телефон и рейтинг), <strong>B2B-каталоги и заводы</strong>, а
-                также живые офферы из 16 оптовых Telegram-чатов через <strong>Sensor</strong>. Домены
-                мусорных соцсетей и агрегаторов отсекаются до обхода; опционально подключается 2GIS API.
+                Параллельно работают: поиск по сайтам компаний (Web),{" "}
+                <strong>Карты и справочники</strong> (опционально 2ГИС API и геопоиск баз и
+                складов с телефоном и рейтингом),{" "}
+                <strong>российские B2B-каталоги</strong> (Supl.biz, Agroserver, Pulscen, Optlist,
+                Foodmarkets, Яндекс.Карты/2ГИС), а также живые офферы из Telegram-чатов{" "}
+                <strong>Sensor</strong>. Для Топ-3 автоматически проверяются отзывы в сети.
               </p>
             </div>
 

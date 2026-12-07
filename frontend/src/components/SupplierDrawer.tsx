@@ -5,8 +5,10 @@ import {
   CheckCircle2,
   Copy,
   ExternalLink,
+  Loader2,
   MapPin,
   RefreshCw,
+  SearchCheck,
   Send,
   Star,
   X,
@@ -30,18 +32,22 @@ import {
 interface SupplierDrawerProps {
   supplier: SupplierCard | null;
   isRefreshing: boolean;
+  isCheckingReviews?: boolean;
   onClose: () => void;
   onSaveMeta: (id: string, payload: { status?: SupplierStatus; notes?: string }) => Promise<void>;
   onRefreshSupplier: (id: string) => Promise<void>;
+  onCheckReviews: (id: string) => Promise<void>;
   onOpenRfq: (supplier: SupplierCard) => void;
 }
 
 export function SupplierDrawer({
   supplier,
   isRefreshing,
+  isCheckingReviews = false,
   onClose,
   onSaveMeta,
   onRefreshSupplier,
+  onCheckReviews,
   onOpenRfq,
 }: SupplierDrawerProps) {
   const [notes, setNotes] = useState("");
@@ -368,6 +374,110 @@ export function SupplierDrawer({
             ) : (
               <div className="rounded-xl border border-[var(--card-border)] bg-[var(--surface)] p-3 text-xs text-[var(--text-muted)]">
                 ИНН или однозначное юрлицо на сайте не найдены - уточните реквизиты в запросе КП.
+              </div>
+            )}
+          </section>
+
+          {/* Grounded Reviews & Reputation */}
+          <section className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="flex items-center gap-1.5 text-xs font-bold tracking-wide text-[var(--text-muted)] uppercase">
+                <SearchCheck className="h-3.5 w-3.5" />
+                <span>Отзывы и репутация в сети</span>
+              </h3>
+              <button
+                type="button"
+                disabled={isCheckingReviews}
+                onClick={() => void onCheckReviews(supplier.id)}
+                className="inline-flex items-center gap-1 rounded-md border border-[var(--card-border)] bg-[var(--surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--text)] hover:bg-[var(--surface-hover)] disabled:opacity-50"
+              >
+                {isCheckingReviews ? (
+                  <Loader2 className="h-3 w-3 animate-spin text-[var(--primary)]" />
+                ) : (
+                  <SearchCheck className="h-3 w-3 text-[var(--primary)]" />
+                )}
+                <span>
+                  {isCheckingReviews
+                    ? "Ищем отзывы..."
+                    : supplier.reputation
+                      ? "Обновить отзывы"
+                      : "Проверить отзывы"}
+                </span>
+              </button>
+            </div>
+
+            {supplier.reputation ? (
+              <div className="space-y-2 rounded-xl border border-[var(--card-border)] bg-[var(--surface)] p-3.5 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span
+                    className={`rounded-md px-2 py-0.5 text-[11px] font-semibold ${
+                      supplier.reputation.sentiment === "positive"
+                        ? "bg-[var(--badge-green-bg)] text-[var(--c-green)]"
+                        : supplier.reputation.sentiment === "negative"
+                          ? "bg-[var(--badge-red-bg)] text-[var(--c-red)]"
+                          : supplier.reputation.sentiment === "mixed"
+                            ? "bg-[var(--badge-amber-bg)] text-[var(--c-amber)]"
+                            : "bg-[var(--card-bg)] text-[var(--text-muted)]"
+                    }`}
+                  >
+                    {supplier.reputation.sentiment === "positive"
+                      ? "Положительные отзывы"
+                      : supplier.reputation.sentiment === "mixed"
+                        ? "Смешанные отзывы"
+                        : supplier.reputation.sentiment === "negative"
+                          ? "Есть негативные отзывы"
+                          : "Отзывы не найдены"}
+                  </span>
+                  {supplier.reputation.rating_estimate ? (
+                    <span className="mono-nums font-bold text-[var(--c-amber)]">
+                      ★ {supplier.reputation.rating_estimate.toFixed(1)}
+                    </span>
+                  ) : null}
+                </div>
+
+                {supplier.reputation.summary ? (
+                  <p className="leading-relaxed text-[var(--text)]">{supplier.reputation.summary}</p>
+                ) : null}
+
+                {supplier.reputation.pros.length > 0 ? (
+                  <ul className="space-y-0.5 text-[var(--c-green)]">
+                    {supplier.reputation.pros.map((p) => (
+                      <li key={p}>+ {p}</li>
+                    ))}
+                  </ul>
+                ) : null}
+
+                {supplier.reputation.cons.length > 0 ? (
+                  <ul className="space-y-0.5 text-[var(--c-amber)]">
+                    {supplier.reputation.cons.map((c) => (
+                      <li key={c}>- {c}</li>
+                    ))}
+                  </ul>
+                ) : null}
+
+                {supplier.reputation.sources.length > 0 ? (
+                  <div className="space-y-1 border-t border-[var(--card-border)] pt-2">
+                    <div className="text-[11px] font-medium text-[var(--text-dim)]">Источники:</div>
+                    <div className="flex flex-wrap gap-2">
+                      {supplier.reputation.sources.map((src) => (
+                        <a
+                          key={src.url}
+                          href={src.url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 rounded border border-[var(--card-border)] bg-[var(--card-bg)] px-2 py-0.5 text-[11px] font-medium text-[var(--c-link)] hover:underline"
+                        >
+                          <span className="max-w-[200px] truncate">{src.title}</span>
+                          <ExternalLink className="h-2.5 w-2.5 shrink-0" />
+                        </a>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            ) : (
+              <div className="rounded-xl border border-[var(--card-border)] bg-[var(--surface)] p-3 text-xs text-[var(--text-muted)]">
+                Отзывы на Яндекс Картах, 2ГИС, Фламп и Отзовике ещё не запрашивались.
               </div>
             )}
           </section>

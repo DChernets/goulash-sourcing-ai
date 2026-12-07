@@ -28,7 +28,7 @@ class Settings(BaseSettings):
 
     gemini_discovery_model: str = "gemini-3.5-flash-lite"
     gemini_extract_model: str = "gemini-3.5-flash-lite"
-    gemini_decision_model: str = "gemini-3.8-flash"
+    gemini_decision_model: str = "gemini-3.5-flash"
 
     database_path: str = "./data/goulash.db"
     stale_after_days: int = 7

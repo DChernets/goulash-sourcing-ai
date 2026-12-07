@@ -14,8 +14,10 @@ import { useEffect, useState } from "react";
 import { generateRfq } from "../api";
 import type { RfqResponse, SupplierCard, SupplierStatus } from "../types";
 import {
+  buildGmailUrl,
   buildMailtoUrl,
   buildWhatsAppSendUrl,
+  buildYandexMailUrl,
   getTelegramContactInfo,
   hasDirectMessengerContact,
   isWhatsAppUrl,
@@ -23,6 +25,7 @@ import {
   pickPreferredMessenger,
   telHref,
 } from "../utils";
+import { CityAutocomplete } from "./CityAutocomplete";
 
 const RFQ_PROFILE_STORAGE_PREFIX = "goulash_rfq_profile";
 
@@ -89,6 +92,7 @@ export function RfqModal({
   const [subject, setSubject] = useState("");
   const [message, setMessage] = useState("");
   const [copied, setCopied] = useState(false);
+  const [copiedEmail, setCopiedEmail] = useState(false);
 
   const persistProfile = (next: RfqProfile) => {
     try {
@@ -169,6 +173,16 @@ export function RfqModal({
     }
   };
 
+  const copyEmailAddr = async (addr: string) => {
+    try {
+      await navigator.clipboard.writeText(addr);
+      setCopiedEmail(true);
+      window.setTimeout(() => setCopiedEmail(false), 1800);
+    } catch {
+      // Ignore clipboard failure
+    }
+  };
+
   const handleChannelChange = (nextChannel: "telegram" | "email") => {
     setChannel(nextChannel);
     void runGenerate(supplier, nextChannel, customReqInput);
@@ -185,6 +199,10 @@ export function RfqModal({
       ? buildWhatsAppSendUrl(activeMessengerUrl, message)
       : null;
   const mailtoHref = activeEmailAddr ? buildMailtoUrl(activeEmailAddr, subject, message) : null;
+  const yandexMailHref = activeEmailAddr
+    ? buildYandexMailUrl(activeEmailAddr, subject, message)
+    : null;
+  const gmailHref = activeEmailAddr ? buildGmailUrl(activeEmailAddr, subject, message) : null;
 
   return (
     <div
@@ -315,13 +333,13 @@ export function RfqModal({
                 >
                   Город / адрес доставки
                 </label>
-                <input
+                <CityAutocomplete
                   id="rfq-address"
-                  type="text"
                   value={deliveryAddr}
-                  onChange={(e) => setDeliveryAddr(e.target.value)}
+                  onChange={setDeliveryAddr}
                   placeholder={searchCity}
-                  className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 py-1.5 text-xs text-[var(--text)] placeholder:text-[var(--text-dim)] focus:border-[var(--primary)] focus:bg-[var(--card-bg)] focus:outline-none"
+                  withIcon={false}
+                  inputClassName="!py-1.5 !text-xs"
                 />
               </div>
 
@@ -350,8 +368,15 @@ export function RfqModal({
               <span>Готовим запрос КП...</span>
             </div>
           ) : error ? (
-            <div className="rounded-lg border border-[var(--badge-red-border)] bg-[var(--badge-red-bg)] p-3 text-[var(--c-red)]">
-              {error}
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--badge-red-border)] bg-[var(--badge-red-bg)] p-3 text-[var(--c-red)]">
+              <span>{error}</span>
+              <button
+                type="button"
+                onClick={() => void runGenerate(supplier, channel, customReqInput)}
+                className="rounded-lg border border-[var(--badge-red-border)] bg-[var(--card-bg)] px-3 py-1 text-xs font-semibold text-[var(--text)] hover:bg-[var(--surface-hover)]"
+              >
+                Повторить
+              </button>
             </div>
           ) : (
             <div className="space-y-2.5 border-t border-[var(--card-border)] pt-3">
@@ -490,7 +515,7 @@ export function RfqModal({
                 </div>
               )
             ) : supplier.emails.length > 0 ? (
-              <div className="flex flex-wrap gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
                 {supplier.emails.map((em) => (
                   <button
                     key={em}
@@ -505,6 +530,26 @@ export function RfqModal({
                     {em}
                   </button>
                 ))}
+                {activeEmailAddr ? (
+                  <button
+                    type="button"
+                    onClick={() => void copyEmailAddr(activeEmailAddr)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-[var(--card-border)] bg-[var(--surface)] px-2 py-1 text-[11px] font-medium text-[var(--text-muted)] hover:text-[var(--text)]"
+                    title="Скопировать адрес получателя"
+                  >
+                    {copiedEmail ? (
+                      <>
+                        <Check className="h-3 w-3 text-[var(--c-green)]" />
+                        <span className="text-[var(--c-green)]">Email скопирован</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3 w-3" />
+                        <span>Копировать email</span>
+                      </>
+                    )}
+                  </button>
+                ) : null}
               </div>
             ) : (
               <div className="flex flex-wrap items-center gap-3 text-[var(--text-muted)]">
@@ -602,15 +647,43 @@ export function RfqModal({
             ) : null}
 
             {channel === "email" && mailtoHref ? (
-              <a
-                href={mailtoHref}
-                onClick={() => void copyPayload()}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--primary)] px-3.5 py-2 font-semibold text-white transition hover:bg-[var(--primary-hover)]"
-              >
-                <Mail className="h-3.5 w-3.5" />
-                <span>Отправить на Email</span>
-                <ExternalLink className="h-3 w-3" />
-              </a>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {yandexMailHref ? (
+                  <a
+                    href={yandexMailHref}
+                    target="_blank"
+                    rel="noreferrer"
+                    onClick={() => void copyPayload()}
+                    className="inline-flex items-center gap-1 rounded-lg border border-[var(--card-border)] bg-[var(--surface)] px-2.5 py-2 font-medium text-[var(--text)] transition hover:bg-[var(--surface-hover)]"
+                    title="Открыть черновик в Яндекс.Почте"
+                  >
+                    <span>Яндекс.Почта</span>
+                    <ExternalLink className="h-3 w-3" />
+                  </a>
+                ) : null}
+                {gmailHref ? (
+                  <a
+                    href={gmailHref}
+                    target="_blank"
+                    rel="noreferrer"
+                    onClick={() => void copyPayload()}
+                    className="inline-flex items-center gap-1 rounded-lg border border-[var(--card-border)] bg-[var(--surface)] px-2.5 py-2 font-medium text-[var(--text)] transition hover:bg-[var(--surface-hover)]"
+                    title="Открыть черновик в Gmail"
+                  >
+                    <span>Gmail</span>
+                    <ExternalLink className="h-3 w-3" />
+                  </a>
+                ) : null}
+                <a
+                  href={mailtoHref}
+                  onClick={() => void copyPayload()}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--primary)] px-3.5 py-2 font-semibold text-white transition hover:bg-[var(--primary-hover)]"
+                >
+                  <Mail className="h-3.5 w-3.5" />
+                  <span>Почтовый клиент</span>
+                  <ExternalLink className="h-3 w-3" />
+                </a>
+              </div>
             ) : null}
           </div>
         </div>

@@ -3,6 +3,7 @@ import { type FormEvent, useEffect, useRef, useState } from "react";
 import { loginDemo, loginUser, registerUser } from "../api";
 import { APP_THEMES, type AppTheme } from "../themes";
 import type { AuthUser } from "../types";
+import { PasswordInput } from "./PasswordInput";
 
 interface AuthScreenProps {
   minPasswordLen: number;
@@ -215,10 +216,9 @@ export function AuthScreen({
             >
               Пароль
             </label>
-            <input
+            <PasswordInput
               id="auth-password"
               name="password"
-              type="password"
               autoComplete={mode === "login" ? "current-password" : "new-password"}
               required
               minLength={mode === "register" ? minPasswordLen : 1}
@@ -227,7 +227,7 @@ export function AuthScreen({
               placeholder={
                 mode === "register" ? `Минимум ${minPasswordLen} символов` : "••••••••"
               }
-              className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--text)] placeholder:text-[var(--text-dim)] focus:border-[var(--primary)] focus:bg-[var(--card-bg)] focus:outline-none"
+              className="rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--text)] placeholder:text-[var(--text-dim)] focus:border-[var(--primary)] focus:bg-[var(--card-bg)] focus:outline-none"
             />
           </div>
 

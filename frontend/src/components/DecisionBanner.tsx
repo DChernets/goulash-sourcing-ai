@@ -11,6 +11,7 @@ import {
   sortMessengersByReachability,
   telHref,
 } from "../utils";
+import { EmailActionLink } from "./EmailActionLink";
 
 interface DecisionBannerProps {
   recommendation: DecisionRecommendation;
@@ -122,14 +123,7 @@ export function DecisionBanner({
                       {leader.phones[0]}
                     </a>
                   ) : null}
-                  {leader.emails[0] ? (
-                    <a
-                      href={`mailto:${leader.emails[0]}`}
-                      className="font-medium text-[var(--text)] hover:text-[var(--c-link)] hover:underline"
-                    >
-                      {leader.emails[0]}
-                    </a>
-                  ) : null}
+                  {leader.emails[0] ? <EmailActionLink email={leader.emails[0]} /> : null}
                   {fallbackChannel ? (
                     <a
                       href={getMessengerHref(fallbackChannel, leader.telegram_contacts)}
@@ -142,6 +136,26 @@ export function DecisionBanner({
                     </a>
                   ) : null}
                 </div>
+              </li>
+            ) : null}
+            {leader.reputation && leader.reputation.sentiment !== "not_found" ? (
+              <li className="flex items-start gap-2">
+                <Check
+                  className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${
+                    leader.reputation.sentiment === "negative"
+                      ? "text-[var(--c-red)]"
+                      : leader.reputation.sentiment === "mixed"
+                        ? "text-[var(--c-amber)]"
+                        : "text-[var(--c-green)]"
+                  }`}
+                />
+                <span className="line-clamp-1">
+                  Отзывы:{" "}
+                  {leader.reputation.rating_estimate
+                    ? `${leader.reputation.rating_estimate.toFixed(1)}★ · `
+                    : ""}
+                  {leader.reputation.summary}
+                </span>
               </li>
             ) : null}
           </ul>

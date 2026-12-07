@@ -10,6 +10,27 @@ export type SupplierStatus = "new" | "rfq_sent" | "shortlist" | "rejected";
 export type SourceType = "web" | "maps" | "b2b" | "sensor" | "twogis";
 export type SearchStatus = "pending" | "running" | "completed" | "failed";
 export type TelegramEntityKind = "person" | "bot" | "channel" | "group" | "unknown";
+export type ReviewSentiment = "positive" | "mixed" | "negative" | "not_found";
+
+export interface ReviewSource {
+  title: string;
+  url: string;
+}
+
+export interface SupplierReputation {
+  sentiment: ReviewSentiment;
+  rating_estimate: number | null;
+  summary: string;
+  pros: string[];
+  cons: string[];
+  sources: ReviewSource[];
+  checked_at: string;
+}
+
+export interface CitySuggestion {
+  city: string;
+  region: string;
+}
 
 export interface VerifiedTelegramContact {
   url: string;
@@ -107,6 +128,7 @@ export interface SupplierCard {
   reviews_count?: number | null;
   address?: string | null;
   maps_url?: string | null;
+  reputation?: SupplierReputation | null;
 }
 
 export interface SupplierCompareNote {

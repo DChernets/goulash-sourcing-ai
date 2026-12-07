@@ -8,6 +8,7 @@ import {
 } from "../api";
 import type { AdminUserItem } from "../types";
 import { formatRuDate } from "../utils";
+import { PasswordInput } from "./PasswordInput";
 
 interface UsersAdminModalProps {
   open: boolean;
@@ -27,6 +28,10 @@ export function UsersAdminModal({ open, currentUserId, onClose }: UsersAdminModa
   const [password, setPassword] = useState("");
   const [creating, setCreating] = useState(false);
 
+  const [resetTargetId, setResetTargetId] = useState<string | null>(null);
+  const [resetPasswordVal, setResetPasswordVal] = useState("");
+  const [resetting, setResetting] = useState(false);
+
   const loadUsers = async () => {
     setLoading(true);
     setError(null);
@@ -44,6 +49,8 @@ export function UsersAdminModal({ open, currentUserId, onClose }: UsersAdminModa
   useEffect(() => {
     if (!open) return;
     setNotice(null);
+    setResetTargetId(null);
+    setResetPasswordVal("");
     void loadUsers();
   }, [open]);
 
@@ -83,18 +90,20 @@ export function UsersAdminModal({ open, currentUserId, onClose }: UsersAdminModa
     }
   };
 
-  const handleResetPassword = async (u: AdminUserItem) => {
-    const nextPw = window.prompt(
-      `Новый пароль для @${u.username} (минимум ${minPwLen} символов):`,
-    );
-    if (!nextPw) return;
+  const handleResetPasswordSubmit = async (u: AdminUserItem) => {
+    if (!resetPasswordVal) return;
     setError(null);
     setNotice(null);
+    setResetting(true);
     try {
-      await resetAdminUserPassword(u.id, nextPw);
+      await resetAdminUserPassword(u.id, resetPasswordVal);
       setNotice(`Пароль для @${u.username} обновлён`);
+      setResetTargetId(null);
+      setResetPasswordVal("");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Не удалось обновить пароль");
+    } finally {
+      setResetting(false);
     }
   };
 
@@ -147,14 +156,13 @@ export function UsersAdminModal({ open, currentUserId, onClose }: UsersAdminModa
               />
             </div>
             <div className="sm:col-span-4">
-              <input
-                type="password"
+              <PasswordInput
                 required
                 minLength={minPwLen}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder={`Пароль (от ${minPwLen} симв.)`}
-                className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--card-bg)] px-2.5 py-1.5 text-xs text-[var(--text)] focus:border-[var(--primary)] focus:outline-none"
+                className="rounded-lg border border-[var(--border-strong)] bg-[var(--card-bg)] px-2.5 py-1.5 text-xs text-[var(--text)] focus:border-[var(--primary)] focus:outline-none"
               />
             </div>
             <div className="sm:col-span-2">
@@ -180,54 +188,98 @@ export function UsersAdminModal({ open, currentUserId, onClose }: UsersAdminModa
           ) : (
             <div className="divide-y divide-[var(--card-border)] rounded-xl border border-[var(--card-border)]">
               {users.map((u) => (
-                <div
-                  key={u.id}
-                  className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
-                >
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-semibold text-[var(--text)]">{u.display_name}</span>
-                      <span className="text-[var(--text-muted)]">@{u.username}</span>
-                      {u.is_admin ? (
-                        <span className="rounded bg-[var(--primary-soft)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--c-link)]">
-                          Админ
-                        </span>
-                      ) : u.is_demo ? (
-                        <span className="rounded bg-[var(--surface)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-muted)]">
-                          Демо
-                        </span>
-                      ) : null}
-                      {!u.is_active ? (
-                        <span className="rounded bg-[var(--badge-red-bg)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--c-red)]">
-                          Отключён
-                        </span>
-                      ) : null}
+                <div key={u.id} className="px-4 py-3">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-semibold text-[var(--text)]">{u.display_name}</span>
+                        <span className="text-[var(--text-muted)]">@{u.username}</span>
+                        {u.is_admin ? (
+                          <span className="rounded bg-[var(--primary-soft)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--c-link)]">
+                            Админ
+                          </span>
+                        ) : u.is_demo ? (
+                          <span className="rounded bg-[var(--surface)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-muted)]">
+                            Демо
+                          </span>
+                        ) : null}
+                        {!u.is_active ? (
+                          <span className="rounded bg-[var(--badge-red-bg)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--c-red)]">
+                            Отключён
+                          </span>
+                        ) : null}
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-[var(--text-dim)]">
+                        Поисков: <span className="mono-nums">{u.searches_count}</span> · создан{" "}
+                        {formatRuDate(u.created_at)}
+                      </div>
                     </div>
-                    <div className="mt-0.5 text-[11px] text-[var(--text-dim)]">
-                      Поисков: <span className="mono-nums">{u.searches_count}</span> · создан{" "}
-                      {formatRuDate(u.created_at)}
+
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (resetTargetId === u.id) {
+                            setResetTargetId(null);
+                            setResetPasswordVal("");
+                          } else {
+                            setResetTargetId(u.id);
+                            setResetPasswordVal("");
+                          }
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg border border-[var(--card-border)] bg-[var(--surface)] px-2.5 py-1 font-medium text-[var(--text)] hover:bg-[var(--surface-hover)]"
+                      >
+                        <KeyRound className="h-3 w-3" />
+                        <span>Пароль</span>
+                      </button>
+                      {!u.is_admin && u.id !== currentUserId ? (
+                        <button
+                          type="button"
+                          onClick={() => void handleToggleActive(u)}
+                          className="rounded-lg border border-[var(--card-border)] bg-[var(--surface)] px-2.5 py-1 font-medium text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text)]"
+                        >
+                          {u.is_active ? "Отключить" : "Включить"}
+                        </button>
+                      ) : null}
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => void handleResetPassword(u)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-[var(--card-border)] bg-[var(--surface)] px-2.5 py-1 font-medium text-[var(--text)] hover:bg-[var(--surface-hover)]"
+                  {resetTargetId === u.id ? (
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        void handleResetPasswordSubmit(u);
+                      }}
+                      className="mt-2.5 flex flex-wrap items-center gap-2 rounded-lg border border-[var(--card-border)] bg-[var(--surface)] p-2"
                     >
-                      <KeyRound className="h-3 w-3" />
-                      <span>Пароль</span>
-                    </button>
-                    {!u.is_admin && u.id !== currentUserId ? (
+                      <PasswordInput
+                        wrapperClassName="min-w-[200px] flex-1"
+                        required
+                        minLength={minPwLen}
+                        value={resetPasswordVal}
+                        onChange={(e) => setResetPasswordVal(e.target.value)}
+                        placeholder={`Новый пароль для @${u.username} (от ${minPwLen} симв.)`}
+                        className="rounded-md border border-[var(--border-strong)] bg-[var(--card-bg)] px-2.5 py-1.5 text-xs text-[var(--text)] focus:border-[var(--primary)] focus:outline-none"
+                      />
+                      <button
+                        type="submit"
+                        disabled={resetting}
+                        className="rounded-md bg-[var(--primary)] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[var(--primary-hover)] disabled:opacity-50"
+                      >
+                        Сохранить
+                      </button>
                       <button
                         type="button"
-                        onClick={() => void handleToggleActive(u)}
-                        className="rounded-lg border border-[var(--card-border)] bg-[var(--surface)] px-2.5 py-1 font-medium text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text)]"
+                        onClick={() => {
+                          setResetTargetId(null);
+                          setResetPasswordVal("");
+                        }}
+                        className="rounded-md px-2.5 py-1.5 text-xs text-[var(--text-muted)] hover:bg-[var(--veil)]"
                       >
-                        {u.is_active ? "Отключить" : "Включить"}
+                        Отмена
                       </button>
-                    ) : null}
-                  </div>
+                    </form>
+                  ) : null}
                 </div>
               ))}
             </div>

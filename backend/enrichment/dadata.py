@@ -11,6 +11,9 @@ from backend.schemas import DaDataProfile
 
 DADATA_FIND_BY_ID_URL = "https://suggestions.dadata.ru/suggestions/api/4_1/rs/findById/party"
 DADATA_SUGGEST_URL = "https://suggestions.dadata.ru/suggestions/api/4_1/rs/suggest/party"
+DADATA_SUGGEST_ADDRESS_URL = (
+    "https://suggestions.dadata.ru/suggestions/api/4_1/rs/suggest/address"
+)
 
 OPF_PREFIX_RE = re.compile(
     r"\b(?:общество с ограниченной ответственностью|акционерное общество|"
@@ -185,3 +188,50 @@ class DaDataEnricher:
                 return None
 
         return None
+
+    async def suggest_cities(
+        self,
+        client: httpx.AsyncClient,
+        query: str,
+        count: int = 7,
+    ) -> list[dict[str, str]]:
+        """Return Russian city/settlement suggestions via DaData FIAS address suggest."""
+        cleaned = (query or "").strip()
+        if not self.enabled or len(cleaned) < 2:
+            return []
+
+        try:
+            resp = await client.post(
+                DADATA_SUGGEST_ADDRESS_URL,
+                headers=self._headers(),
+                json={
+                    "query": cleaned,
+                    "from_bound": {"value": "city"},
+                    "to_bound": {"value": "city"},
+                    "locations": [{"country": "Россия"}],
+                    "count": max(1, min(count, 10)),
+                },
+                timeout=self.timeout,
+            )
+            if resp.status_code != 200:
+                return []
+            suggestions = resp.json().get("suggestions") or []
+        except httpx.HTTPError:
+            return []
+
+        seen: set[str] = set()
+        cities: list[dict[str, str]] = []
+        for sug in suggestions:
+            data = sug.get("data") or {}
+            city_name = (
+                data.get("city") or data.get("settlement") or data.get("region") or ""
+            ).strip()
+            if not city_name:
+                continue
+            key = city_name.lower()
+            if key in seen:
+                continue
+            seen.add(key)
+            region = (data.get("region_with_type") or "").strip()
+            cities.append({"city": city_name, "region": region})
+        return cities

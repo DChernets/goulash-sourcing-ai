@@ -41,8 +41,9 @@ class B2BDirectoryConnector(SupplierConnector):
         """Query Google Search grounding with B2B marketplace and factory-direct bias."""
         req_clause = f" Требования: {', '.join(requirements)}." if requirements else ""
         prompt = (
-            f"Найди 8 реальных оптовых поставщиков и производителей с карточками на B2B-порталах "
-            f"(supl.biz, agroserver.ru, foodmarkets.ru, meatinfo.ru, milknet.ru, tiu.ru, all.biz) "
+            f"Найди 8 реальных оптовых поставщиков, баз и производителей на российских "
+            f"B2B-порталах и справочниках (2gis.ru, yandex.ru/maps, pulscen.ru, optlist.ru, "
+            f"supl.biz, agroserver.ru, foodmarkets.ru, meatinfo.ru, milknet.ru) "
             f"или сайтами заводов-производителей по товару \"{category}\" с поставкой в г. {city}."
             f"{req_clause}\n"
             "Приведи официальные страницы компаний, прайс-листы и прямые контакты."

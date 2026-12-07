@@ -8,10 +8,16 @@ import io
 from collections.abc import AsyncGenerator
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 from fastapi.responses import StreamingResponse
+from google.genai import errors as genai_errors
 
-from backend.pipeline.decision import compare_suppliers, generate_rfq
+from backend.pipeline.crawler import build_http_client
+from backend.pipeline.decision import (
+    DecisionServiceUnavailableError,
+    compare_suppliers,
+    generate_rfq,
+)
 from backend.schemas import (
     CompareRequest,
     CompareResponse,
@@ -55,6 +61,36 @@ async def healthz(request: Request) -> dict:
             "decision": settings.gemini_decision_model,
         },
     }
+
+
+@router.get("/api/cities/suggest")
+async def suggest_cities(
+    request: Request, q: str = Query("", min_length=0, max_length=80)
+) -> dict[str, list[dict[str, str]]]:
+    """Autocomplete Russian cities using configured DaData FIAS API."""
+    query = q.strip()
+    if len(query) < 2:
+        return {"cities": []}
+
+    cache: dict[str, list[dict[str, str]]] = getattr(
+        request.app.state, "city_suggest_cache", {}
+    )
+    request.app.state.city_suggest_cache = cache
+    key = query.lower()
+    if key in cache:
+        return {"cities": cache[key]}
+
+    enricher = request.app.state.dadata_enricher
+    if not enricher.enabled:
+        return {"cities": []}
+
+    async with build_http_client(timeout=6.0) as client:
+        cities = await enricher.suggest_cities(client, query)
+
+    if len(cache) >= 200:
+        cache.clear()
+    cache[key] = cities
+    return {"cities": cities}
 
 
 @router.post("/api/searches", response_model=SearchDetailResponse | SearchSummaryResponse)
@@ -355,6 +391,26 @@ async def refresh_supplier(supplier_id: str, request: Request) -> SupplierCard:
     return updated
 
 
+@router.post("/api/suppliers/{supplier_id}/reviews", response_model=SupplierCard)
+async def check_supplier_reviews(supplier_id: str, request: Request) -> SupplierCard:
+    """Collect grounded public reviews for a supplier, update score, and persist."""
+    db = request.app.state.db
+    orchestrator = request.app.state.orchestrator
+    user_id = request.state.user["id"]
+    if not await db.get_supplier(supplier_id, user_id=user_id):
+        raise HTTPException(status_code=404, detail="Supplier not found")
+    try:
+        updated = await orchestrator.check_supplier_reviews(supplier_id)
+    except (DecisionServiceUnavailableError, genai_errors.APIError) as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Сервис поиска отзывов временно перегружен (503). Повторите через пару секунд.",
+        ) from exc
+    if not updated:
+        raise HTTPException(status_code=404, detail="Supplier not found")
+    return updated
+
+
 @router.post("/api/suppliers/{supplier_id}/rfq", response_model=RfqResponse)
 async def draft_supplier_rfq(
     supplier_id: str, payload: RfqRequest, request: Request
@@ -372,18 +428,24 @@ async def draft_supplier_rfq(
     if not search:
         raise HTTPException(status_code=404, detail="Parent search not found")
 
-    return await generate_rfq(
-        genai_client=genai_client,
-        model=settings.gemini_decision_model,
-        supplier=card,
-        category=search.category,
-        city=search.city,
-        channel=payload.channel,
-        custom_requirements=payload.custom_requirements or search.requirements,
-        company_name=payload.company_name,
-        volume_and_frequency=payload.volume_and_frequency,
-        delivery_address=payload.delivery_address,
-    )
+    try:
+        return await generate_rfq(
+            genai_client=genai_client,
+            model=settings.gemini_decision_model,
+            supplier=card,
+            category=search.category,
+            city=search.city,
+            channel=payload.channel,
+            custom_requirements=payload.custom_requirements or search.requirements,
+            company_name=payload.company_name,
+            volume_and_frequency=payload.volume_and_frequency,
+            delivery_address=payload.delivery_address,
+        )
+    except (DecisionServiceUnavailableError, genai_errors.APIError) as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="ИИ-сервис временно перегружен (503). Нажмите «Повторить» через пару секунд.",
+        ) from exc
 
 
 @router.post("/api/compare", response_model=CompareResponse)
@@ -417,14 +479,20 @@ async def compare_selected_suppliers(
     if not search:
         raise HTTPException(status_code=404, detail="Search not found")
 
-    result = await compare_suppliers(
-        genai_client=genai_client,
-        model=settings.gemini_decision_model,
-        search_id=search_id,
-        suppliers=cards,
-        category=search.category,
-        city=search.city,
-        requirements=search.requirements,
-    )
+    try:
+        result = await compare_suppliers(
+            genai_client=genai_client,
+            model=settings.gemini_decision_model,
+            search_id=search_id,
+            suppliers=cards,
+            category=search.category,
+            city=search.city,
+            requirements=search.requirements,
+        )
+    except (DecisionServiceUnavailableError, genai_errors.APIError) as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="ИИ-сервис временно перегружен (503). Нажмите «Повторить» через пару секунд.",
+        ) from exc
     await db.save_comparison(result)
     return result

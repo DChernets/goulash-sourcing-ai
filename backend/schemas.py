@@ -19,6 +19,7 @@ SupplierStatus = Literal["new", "rfq_sent", "shortlist", "rejected"]
 SourceType = Literal["web", "maps", "b2b", "sensor", "twogis"]
 SearchStatus = Literal["pending", "running", "completed", "failed"]
 TelegramEntityKind = Literal["person", "bot", "channel", "group", "unknown"]
+ReviewSentiment = Literal["positive", "mixed", "negative", "not_found"]
 
 
 class VerifiedTelegramContact(BaseModel):
@@ -29,6 +30,25 @@ class VerifiedTelegramContact(BaseModel):
     kind: TelegramEntityKind = "unknown"
     title: str | None = None
     can_dm: bool = False
+
+
+class ReviewSource(BaseModel):
+    """Real external URL where customer/partner reviews were found."""
+
+    title: str
+    url: str
+
+
+class SupplierReputation(BaseModel):
+    """Grounded online reputation and reviews summary for a supplier."""
+
+    sentiment: ReviewSentiment = "not_found"
+    rating_estimate: float | None = None
+    summary: str = ""
+    pros: list[str] = Field(default_factory=list)
+    cons: list[str] = Field(default_factory=list)
+    sources: list[ReviewSource] = Field(default_factory=list)
+    checked_at: datetime
 
 
 class SearchCreateRequest(BaseModel):
@@ -124,6 +144,7 @@ class SupplierCard(BaseModel):
     reviews_count: int | None = None
     address: str | None = None
     maps_url: str | None = None
+    reputation: SupplierReputation | None = None
 
 
 class SearchSummaryResponse(BaseModel):

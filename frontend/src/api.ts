@@ -2,6 +2,7 @@ import type {
   AdminUserItem,
   AuthMeResponse,
   AuthUser,
+  CitySuggestion,
   CompareResponse,
   HealthResponse,
   ProgressEvent,
@@ -113,6 +114,18 @@ export function resetAdminUserPassword(
       body: JSON.stringify({ password }),
     },
   );
+}
+
+export function suggestCities(q: string): Promise<{ cities: CitySuggestion[] }> {
+  return requestJson<{ cities: CitySuggestion[] }>(
+    `/api/cities/suggest?q=${encodeURIComponent(q)}`,
+  );
+}
+
+export function checkSupplierReviews(supplierId: string): Promise<SupplierCard> {
+  return requestJson<SupplierCard>(`/api/suppliers/${encodeURIComponent(supplierId)}/reviews`, {
+    method: "POST",
+  });
 }
 
 export function listSearches(): Promise<SearchSummary[]> {

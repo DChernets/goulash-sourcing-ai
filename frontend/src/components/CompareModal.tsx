@@ -11,6 +11,7 @@ import {
   sortMessengersByReachability,
   telHref,
 } from "../utils";
+import { EmailActionLink } from "./EmailActionLink";
 
 interface CompareModalProps {
   suppliers: SupplierCard[];
@@ -37,16 +38,19 @@ export function CompareModal({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<CompareResponse | null>(null);
+  const [retryNonce, setRetryNonce] = useState(0);
 
   const selectedIds = suppliers.map((s) => s.id);
 
   useEffect(() => {
     if (suppliers.length < 2) return;
-    const cached = existingComparisons.find((c) => sameIdSet(c.supplier_ids, selectedIds));
-    if (cached) {
-      setResult(cached);
-      setError(null);
-      return;
+    if (retryNonce === 0) {
+      const cached = existingComparisons.find((c) => sameIdSet(c.supplier_ids, selectedIds));
+      if (cached) {
+        setResult(cached);
+        setError(null);
+        return;
+      }
     }
 
     let cancelled = false;
@@ -74,7 +78,7 @@ export function CompareModal({
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedIds.join(",")]);
+  }, [selectedIds.join(","), retryNonce]);
 
   if (suppliers.length < 2) return null;
 
@@ -115,11 +119,18 @@ export function CompareModal({
           {loading ? (
             <div className="flex items-center justify-center gap-2 rounded-xl border border-[var(--card-border)] bg-[var(--surface)] py-10 text-[var(--text-muted)]">
               <Loader2 className="h-4 w-4 animate-spin text-[var(--primary)]" />
-              <span>Сравниваем условия и готовим рекомендацию (Gemini 3.8 Flash)...</span>
+              <span>Сравниваем условия и готовим рекомендацию...</span>
             </div>
           ) : error ? (
-            <div className="rounded-xl border border-[var(--badge-red-border)] bg-[var(--badge-red-bg)] p-3 text-[var(--c-red)]">
-              {error}
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--badge-red-border)] bg-[var(--badge-red-bg)] p-3 text-[var(--c-red)]">
+              <span>{error}</span>
+              <button
+                type="button"
+                onClick={() => setRetryNonce((n) => n + 1)}
+                className="rounded-lg border border-[var(--badge-red-border)] bg-[var(--card-bg)] px-3 py-1 text-xs font-semibold text-[var(--text)] hover:bg-[var(--surface-hover)]"
+              >
+                Повторить
+              </button>
             </div>
           ) : result ? (
             <div className="rounded-xl border border-[var(--primary-border)] bg-[var(--primary-soft)] p-4">
@@ -286,12 +297,7 @@ export function CompareModal({
                       ) : null}
                       {s.emails[0] ? (
                         <div>
-                          <a
-                            href={`mailto:${s.emails[0]}`}
-                            className="text-[var(--text-muted)] hover:text-[var(--c-link)]"
-                          >
-                            {s.emails[0]}
-                          </a>
+                          <EmailActionLink email={s.emails[0]} />
                         </div>
                       ) : null}
                       {sortMessengersByReachability(s.messengers, s.telegram_contacts)
@@ -312,6 +318,32 @@ export function CompareModal({
                       {!s.phones[0] && !s.emails[0] && !s.messengers[0] ? (
                         <span className="text-[var(--text-dim)]">Нет прямых контактов</span>
                       ) : null}
+                    </td>
+                  ))}
+                </tr>
+                <tr>
+                  <td className="bg-[var(--surface)] p-3 font-semibold text-[var(--text-muted)]">
+                    Отзывы в сети
+                  </td>
+                  {suppliers.map((s) => (
+                    <td key={s.id} className="p-3 text-[var(--text)]">
+                      {s.reputation && s.reputation.sentiment !== "not_found" ? (
+                        <div className="space-y-1">
+                          <div className="font-semibold">
+                            {s.reputation.sentiment === "positive"
+                              ? "Положительные"
+                              : s.reputation.sentiment === "mixed"
+                                ? "Смешанные"
+                                : "Есть негатив"}
+                            {s.reputation.rating_estimate
+                              ? ` (${s.reputation.rating_estimate.toFixed(1)}★)`
+                              : ""}
+                          </div>
+                          <div className="text-[var(--text-muted)]">{s.reputation.summary}</div>
+                        </div>
+                      ) : (
+                        <span className="text-[var(--text-dim)]">Нет данных</span>
+                      )}
                     </td>
                   ))}
                 </tr>

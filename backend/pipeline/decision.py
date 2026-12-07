@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 import uuid
 from datetime import UTC, datetime
 from typing import Literal
 
 from google import genai
+from google.genai import errors as genai_errors
 from google.genai import types
 from pydantic import BaseModel, Field
 
@@ -17,6 +19,46 @@ from backend.schemas import (
     SupplierCard,
     SupplierCompareNote,
 )
+
+TRANSIENT_GENAI_CODES = {429, 500, 502, 503, 504}
+
+
+class DecisionServiceUnavailableError(RuntimeError):
+    """Raised when Gemini remains temporarily unavailable after retries."""
+
+
+async def call_genai_with_retry(
+    genai_client: genai.Client,
+    *,
+    model: str,
+    contents: str,
+    config: types.GenerateContentConfig,
+    max_attempts: int = 3,
+):
+    """Call Gemini generate_content with short backoff on transient 429/5xx overloads."""
+    delays = (0.8, 2.0)
+    last_exc: Exception | None = None
+    for attempt in range(max_attempts):
+        try:
+            return await genai_client.aio.models.generate_content(
+                model=model,
+                contents=contents,
+                config=config,
+            )
+        except genai_errors.APIError as exc:
+            last_exc = exc
+            if exc.code in TRANSIENT_GENAI_CODES and attempt + 1 < max_attempts:
+                await asyncio.sleep(delays[min(attempt, len(delays) - 1)])
+                continue
+            if exc.code in TRANSIENT_GENAI_CODES:
+                raise DecisionServiceUnavailableError(
+                    f"ИИ-сервис временно перегружен ({exc.code}). "
+                    "Повторите попытку через пару секунд."
+                ) from exc
+            raise
+    raise DecisionServiceUnavailableError(
+        "ИИ-сервис временно недоступен. Повторите попытку."
+    ) from last_exc
 
 
 class _CompareNoteRaw(BaseModel):
@@ -65,6 +107,16 @@ def _summarize_supplier_for_prompt(s: SupplierCard) -> dict:
             else None
         ),
         "risk_flags": s.score_breakdown.risk_flags,
+        "reputation": (
+            {
+                "sentiment": s.reputation.sentiment,
+                "rating_estimate": s.reputation.rating_estimate,
+                "summary": s.reputation.summary,
+                "cons": s.reputation.cons,
+            }
+            if s.reputation and s.reputation.sentiment != "not_found"
+            else None
+        ),
         "summary": s.product_assortment_summary,
     }
 
@@ -149,7 +201,8 @@ async def compare_suppliers(
         f"КАРТОЧКИ ПОСТАВЩИКОВ:\n{cards_payload}"
     )
 
-    resp = await genai_client.aio.models.generate_content(
+    resp = await call_genai_with_retry(
+        genai_client,
         model=model,
         contents=prompt,
         config=types.GenerateContentConfig(
@@ -262,13 +315,15 @@ async def generate_rfq(
         "- Живой, деловой русский язык без канцелярита "
         "(\"доброго времени суток\", \"выражаем почтение\" запрещены).\n"
         "- Используй только обычный дефис \"-\" и прямые кавычки \"...\".\n"
+        "- Не придумывай вымышленное имя отправителя (вроде 'Меня зовут Сергей').\n"
         "- Упоминай Меркурий/ВСД только для продукции животного происхождения "
         "(мясо, рыба, молочная продукция/сыр), НЕ упоминай их для упаковки или бакалеи.\n"
         "- НИКОГДА не оставляй квадратные скобки [...] или заглушки вроде [указать объём]. "
         "Текст должен быть полностью готов к немедленной отправке."
     )
 
-    resp = await genai_client.aio.models.generate_content(
+    resp = await call_genai_with_retry(
+        genai_client,
         model=model,
         contents=prompt,
         config=types.GenerateContentConfig(

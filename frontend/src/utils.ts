@@ -231,6 +231,25 @@ export function buildMailtoUrl(email: string, subject: string, body: string): st
   return `mailto:${email}?${params.toString()}`;
 }
 
+export function buildYandexMailUrl(email: string, subject: string, body: string): string {
+  const params = new URLSearchParams();
+  params.set("to", email);
+  if (subject) params.set("subject", subject);
+  if (body) params.set("body", body);
+  return `https://mail.yandex.ru/compose?${params.toString()}`;
+}
+
+export function buildGmailUrl(email: string, subject: string, body: string): string {
+  const params = new URLSearchParams({
+    view: "cm",
+    fs: "1",
+    to: email,
+  });
+  if (subject) params.set("su", subject);
+  if (body) params.set("body", body);
+  return `https://mail.google.com/mail/?${params.toString()}`;
+}
+
 export function humanizeFetchError(fetchStatus: string, detail?: string): string {
   if (fetchStatus === "ssl_error") {
     return "Ошибка SSL-сертификата на сервере поставщика";

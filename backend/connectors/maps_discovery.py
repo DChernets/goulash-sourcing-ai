@@ -209,7 +209,7 @@ class GoogleMapsConnector(SupplierConnector):
             candidates.append(
                 RawCandidate(
                     source_type="maps",
-                    source_label="Карты · Google Maps",
+                    source_label="Карты и справочники",
                     url=target_url or "https://maps.google.com",
                     domain=target_domain,
                     domain_type=dom_type if has_usable_site else "direct_site",

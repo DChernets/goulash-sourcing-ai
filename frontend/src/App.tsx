@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  checkSupplierReviews,
   createSearch,
   fetchAuthMe,
   fetchHealth,
@@ -105,6 +106,7 @@ export function App() {
   const [compareOpen, setCompareOpen] = useState(false);
   const [drawerSupplierId, setDrawerSupplierId] = useState<string | null>(null);
   const [refreshingSupplierId, setRefreshingSupplierId] = useState<string | null>(null);
+  const [checkingReviewsId, setCheckingReviewsId] = useState<string | null>(null);
   const [rfqSupplier, setRfqSupplier] = useState<SupplierCard | null>(null);
   const [archOpen, setArchOpen] = useState(false);
   const [adminOpen, setAdminOpen] = useState(false);
@@ -286,6 +288,25 @@ export function App() {
       setErrorBanner(err instanceof Error ? err.message : "Ошибка обновления карточки");
     } finally {
       setRefreshingSupplierId(null);
+    }
+  };
+
+  const handleCheckSupplierReviews = async (supplierId: string) => {
+    setCheckingReviewsId(supplierId);
+    try {
+      const updated = await checkSupplierReviews(supplierId);
+      setActiveSearch((prev) =>
+        prev
+          ? {
+              ...prev,
+              suppliers: prev.suppliers.map((s) => (s.id === supplierId ? updated : s)),
+            }
+          : prev,
+      );
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : "Не удалось проверить отзывы в сети");
+    } finally {
+      setCheckingReviewsId(null);
     }
   };
 
@@ -780,10 +801,12 @@ export function App() {
                       rankIndex={rankIndex}
                       selectedForCompare={compareIds.includes(sup.id)}
                       compareDisabled={compareIds.length >= 4}
+                      checkingReviews={checkingReviewsId !== null && checkingReviewsId === sup.id}
                       onToggleCompare={toggleCompare}
                       onOpenDetails={(card) => setDrawerSupplierId(card.id)}
                       onOpenRfq={(card) => setRfqSupplier(card)}
                       onChangeStatus={(id, st) => void handlePatchSupplier(id, { status: st })}
+                      onCheckReviews={(id) => void handleCheckSupplierReviews(id)}
                     />
                   );
                 })}
@@ -865,9 +888,11 @@ export function App() {
       <SupplierDrawer
         supplier={drawerSupplier}
         isRefreshing={refreshingSupplierId !== null && refreshingSupplierId === drawerSupplier?.id}
+        isCheckingReviews={checkingReviewsId !== null && checkingReviewsId === drawerSupplier?.id}
         onClose={() => setDrawerSupplierId(null)}
         onSaveMeta={handlePatchSupplier}
         onRefreshSupplier={handleRefreshSingleSupplier}
+        onCheckReviews={handleCheckSupplierReviews}
         onOpenRfq={(card) => setRfqSupplier(card)}
       />
 

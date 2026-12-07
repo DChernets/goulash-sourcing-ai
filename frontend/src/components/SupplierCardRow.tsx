@@ -1,10 +1,12 @@
 import {
   AlertTriangle,
   ExternalLink,
+  Loader2,
   Mail,
   MapPin,
   MessageSquare,
   Phone,
+  SearchCheck,
   Send,
   StickyNote,
 } from "lucide-react";
@@ -23,6 +25,7 @@ import {
   sortMessengersByReachability,
   telHref,
 } from "../utils";
+import { EmailActionLink } from "./EmailActionLink";
 import { ScoreBreakdownPopover } from "./ScoreBreakdownPopover";
 
 interface SupplierCardRowProps {
@@ -33,10 +36,12 @@ interface SupplierCardRowProps {
   rankIndex?: number | null;
   selectedForCompare: boolean;
   compareDisabled: boolean;
+  checkingReviews?: boolean;
   onToggleCompare: (id: string) => void;
   onOpenDetails: (supplier: SupplierCard) => void;
   onOpenRfq: (supplier: SupplierCard) => void;
   onChangeStatus: (id: string, status: SupplierStatus) => void;
+  onCheckReviews: (id: string) => void;
 }
 
 export function SupplierCardRow({
@@ -47,10 +52,12 @@ export function SupplierCardRow({
   rankIndex,
   selectedForCompare,
   compareDisabled,
+  checkingReviews = false,
   onToggleCompare,
   onOpenDetails,
   onOpenRfq,
   onChangeStatus,
+  onCheckReviews,
 }: SupplierCardRowProps) {
   const dd = supplier.dadata;
   const isRiskyEntity =
@@ -209,12 +216,7 @@ export function SupplierCardRow({
           {supplier.emails.length > 0 ? (
             <div className="flex items-center gap-1.5 text-[var(--text)]">
               <Mail className="h-3.5 w-3.5 shrink-0 text-[var(--text-dim)]" />
-              <a
-                href={`mailto:${supplier.emails[0]}`}
-                className="truncate hover:text-[var(--c-link)]"
-              >
-                {supplier.emails[0]}
-              </a>
+              <EmailActionLink email={supplier.emails[0]} className="min-w-0 flex-1" />
               {supplier.emails.length > 1 ? (
                 <button
                   type="button"
@@ -303,6 +305,55 @@ export function SupplierCardRow({
             </div>
           ) : (
             <div className="text-[var(--text-dim)]">Сертификаты не указаны</div>
+          )}
+          {supplier.reputation ? (
+            <button
+              type="button"
+              onClick={() => onOpenDetails(supplier)}
+              className="mt-1 flex items-center gap-1 text-left text-[11px] hover:underline"
+            >
+              <span
+                className={
+                  supplier.reputation.sentiment === "positive"
+                    ? "font-medium text-[var(--c-green)]"
+                    : supplier.reputation.sentiment === "negative"
+                      ? "font-medium text-[var(--c-red)]"
+                      : supplier.reputation.sentiment === "mixed"
+                        ? "font-medium text-[var(--c-amber)]"
+                        : "text-[var(--text-dim)]"
+                }
+              >
+                {supplier.reputation.sentiment === "positive"
+                  ? `Отзывы: положительные${
+                      supplier.reputation.rating_estimate
+                        ? ` (${supplier.reputation.rating_estimate.toFixed(1)}★)`
+                        : ""
+                    }`
+                  : supplier.reputation.sentiment === "mixed"
+                    ? `Отзывы: смешанные${
+                        supplier.reputation.rating_estimate
+                          ? ` (${supplier.reputation.rating_estimate.toFixed(1)}★)`
+                          : ""
+                      }`
+                    : supplier.reputation.sentiment === "negative"
+                      ? "Отзывы: есть негатив"
+                      : "Отзывы: не найдены"}
+              </span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={checkingReviews}
+              onClick={() => onCheckReviews(supplier.id)}
+              className="mt-1 inline-flex items-center gap-1 text-[11px] font-medium text-[var(--c-link)] hover:underline disabled:opacity-50"
+            >
+              {checkingReviews ? (
+                <Loader2 className="h-3 w-3 animate-spin" />
+              ) : (
+                <SearchCheck className="h-3 w-3" />
+              )}
+              <span>{checkingReviews ? "Ищем отзывы..." : "Проверить отзывы"}</span>
+            </button>
           )}
           {supplier.score_breakdown.risk_flags.length > 0 ? (
             <div className="flex items-start gap-1 text-[11px] text-[var(--c-amber)]">

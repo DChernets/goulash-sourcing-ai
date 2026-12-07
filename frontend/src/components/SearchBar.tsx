@@ -1,12 +1,13 @@
 import {
+  Check,
   ChevronDown,
-  MapPin,
   PackageSearch,
   Search,
   SlidersHorizontal,
 } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 import type { HealthResponse, SearchSummary, SourceType } from "../types";
+import { CityAutocomplete } from "./CityAutocomplete";
 
 const QUICK_REQUIREMENTS = [
   "доставка",
@@ -97,8 +98,8 @@ export function SearchBar({
 
   const SOURCE_OPTIONS: { key: SourceType; label: string; enabled: boolean }[] = [
     { key: "web", label: "Сайты (Web)", enabled: true },
-    { key: "maps", label: "Google Maps", enabled: true },
-    { key: "b2b", label: "B2B-каталоги", enabled: true },
+    { key: "maps", label: "Карты и справочники", enabled: true },
+    { key: "b2b", label: "Российские B2B-каталоги", enabled: true },
     { key: "sensor", label: "Telegram · Sensor", enabled: sensorConfigured },
     { key: "twogis", label: "2GIS API", enabled: twogisConfigured },
   ];
@@ -135,19 +136,14 @@ export function SearchBar({
           >
             Город
           </label>
-          <div className="relative">
-            <MapPin className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[var(--text-dim)]" />
-            <input
-              id="search-city"
-              type="text"
-              required
-              minLength={2}
-              value={city}
-              onChange={(e) => setCity(e.target.value)}
-              placeholder="Екатеринбург"
-              className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] py-2 pr-3 pl-9 text-sm text-[var(--text)] placeholder:text-[var(--text-dim)] focus:border-[var(--primary)] focus:bg-[var(--card-bg)] focus:outline-none"
-            />
-          </div>
+          <CityAutocomplete
+            id="search-city"
+            required
+            minLength={2}
+            value={city}
+            onChange={setCity}
+            placeholder="Екатеринбург"
+          />
         </div>
 
         <div className="flex items-end md:col-span-3">
@@ -202,14 +198,16 @@ export function SearchBar({
                 <button
                   key={req}
                   type="button"
+                  aria-pressed={active}
                   onClick={() => toggleReq(req)}
-                  className={`rounded-md px-2 py-1 font-medium transition ${
+                  className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 font-medium transition focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)] ${
                     active
-                      ? "bg-[var(--primary-soft)] text-[var(--c-link)]"
-                      : "bg-[var(--surface)] text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text)]"
+                      ? "border-[var(--primary)] bg-[var(--primary)] text-white"
+                      : "border-[var(--card-border)] bg-[var(--card-bg)] text-[var(--text-muted)] hover:border-[var(--border-strong)] hover:text-[var(--text)]"
                   }`}
                 >
-                  {req}
+                  {active ? <Check className="h-3 w-3 shrink-0" /> : null}
+                  <span>{req}</span>
                 </button>
               );
             })}
@@ -223,14 +221,16 @@ export function SearchBar({
                 <button
                   key={opt.key}
                   type="button"
+                  aria-pressed={active}
                   onClick={() => toggleSource(opt.key)}
-                  className={`rounded-md px-2 py-1 font-medium transition ${
+                  className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 font-medium transition focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)] ${
                     active
-                      ? "bg-[var(--primary-soft)] text-[var(--c-link)]"
-                      : "bg-[var(--surface)] text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text)]"
+                      ? "border-[var(--primary)] bg-[var(--primary)] text-white"
+                      : "border-[var(--card-border)] bg-[var(--card-bg)] text-[var(--text-muted)] hover:border-[var(--border-strong)] hover:text-[var(--text)]"
                   }`}
                 >
-                  {opt.label}
+                  {active ? <Check className="h-3 w-3 shrink-0" /> : null}
+                  <span>{opt.label}</span>
                 </button>
               );
             })}

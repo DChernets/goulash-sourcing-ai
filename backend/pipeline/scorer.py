@@ -6,6 +6,7 @@ from backend.schemas import (
     DaDataProfile,
     ScoreBreakdown,
     ScoreComponent,
+    SupplierReputation,
     SupplierType,
     VerifiedTelegramContact,
 )
@@ -86,6 +87,7 @@ def score_supplier(
     rating: float | None = None,
     reviews_count: int | None = None,
     telegram_contacts: list[VerifiedTelegramContact] | None = None,
+    reputation: SupplierReputation | None = None,
 ) -> ScoreBreakdown:
     """Compute transparent 0-100 deterministic score and risk flags for a supplier."""
     components: list[ScoreComponent] = []
@@ -184,6 +186,20 @@ def score_supplier(
         legal_pts += rating_bonus
         rev_suffix = f" ({reviews_count} отз.)" if reviews_count else ""
         legal_parts.append(f"рейтинг {rating:.1f}★{rev_suffix}")
+    if reputation and reputation.sources:
+        if reputation.sentiment == "positive" and legal_pts < 20:
+            rep_bonus = min(3, 20 - legal_pts)
+            legal_pts += rep_bonus
+            legal_parts.append("положительные отзывы")
+        elif reputation.sentiment == "mixed":
+            legal_parts.append("смешанные отзывы")
+        elif reputation.sentiment == "negative":
+            reason_tail = reputation.cons[0] if reputation.cons else reputation.summary[:90]
+            risk_flags.append(
+                f"Негативные отзывы в сети: {reason_tail}"
+                if reason_tail
+                else "Негативные отзывы в открытых источниках"
+            )
 
     components.append(
         ScoreComponent(
@@ -221,6 +237,8 @@ def score_supplier(
     raw_total = sum(c.points for c in components)
     if dadata and dadata.status in RISK_STATUSES:
         raw_total -= 40
+    if reputation and reputation.sources and reputation.sentiment == "negative":
+        raw_total -= 8
 
     total = max(0, min(100, raw_total))
     return ScoreBreakdown(total=total, components=components, risk_flags=risk_flags)
