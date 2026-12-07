@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
 import uuid
 from collections import defaultdict
@@ -41,6 +42,8 @@ from backend.schemas import (
 )
 from backend.storage.db import Database
 
+logger = logging.getLogger(__name__)
+
 
 class ProgressBus:
     """In-memory per-search event buffer and live subscriber queues for SSE."""
@@ -55,8 +58,11 @@ class ProgressBus:
             await q.put(event)
 
     async def close(self, search_id: str) -> None:
+        """Signal subscribers the search is terminal and free its buffered history."""
         for q in list(self._subscribers.get(search_id, [])):
             await q.put(None)
+        self._subscribers.pop(search_id, None)
+        self._history.pop(search_id, None)
 
     def subscribe(
         self, search_id: str
@@ -310,7 +316,12 @@ class SearchOrchestrator:
                 )
                 self._rescore_card(card, city, requirements)
             except Exception:
-                return
+                logger.warning(
+                    "Reputation enrichment failed for %s (%s)",
+                    card.company_name,
+                    card.domain,
+                    exc_info=True,
+                )
 
         await asyncio.gather(*[_one(c) for c in cards])
 
@@ -791,6 +802,7 @@ class SearchOrchestrator:
             )
         except Exception as exc:
             err_msg = f"{type(exc).__name__}: {exc}"
+            logger.exception("Search %s failed: %s", search_id, err_msg)
             await self.db.update_search_status(search_id, "failed", error_message=err_msg)
             await self._emit(search_id, "error", f"Ошибка поиска: {err_msg}")
         finally:

@@ -94,6 +94,30 @@ async def _seed_sample_search(app, user_id: str) -> tuple[str, list[str]]:
 
 
 @pytest.mark.asyncio
+async def test_spa_blocks_path_traversal(tmp_path: Path) -> None:
+    secret = tmp_path / "secret.txt"
+    secret.write_text("TOP SECRET", encoding="utf-8")
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    (dist / "index.html").write_text("<html>ok</html>", encoding="utf-8")
+    cfg = Settings(
+        database_path=str(tmp_path / "db.sqlite"),
+        gemini_api_key="test-key",
+        frontend_dist_dir=str(dist),
+    )
+    app = create_app(settings=cfg)
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        for encoded in ("..%2f..%2fsecret.txt", "..%2Fsecret.txt", "%2e%2e%2fsecret.txt"):
+            r = await client.get(f"/{encoded}")
+            assert "TOP SECRET" not in r.text, f"Traversal leaked for {encoded}"
+        r_index = await client.get("/any/spa/route")
+        assert r_index.status_code == 200
+        assert "ok" in r_index.text
+
+
+@pytest.mark.asyncio
 async def test_api_lifecycle_and_exports(tmp_path: Path) -> None:
     db_file = tmp_path / "test_goulash.db"
     cfg = Settings(

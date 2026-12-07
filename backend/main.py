@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import logging
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from google import genai
@@ -26,6 +27,16 @@ from backend.connectors.twogis import TwoGisConnector
 from backend.enrichment.dadata import DaDataEnricher
 from backend.pipeline.orchestrator import ProgressBus, SearchOrchestrator
 from backend.storage.db import Database
+
+logger = logging.getLogger("goulash")
+
+MAX_CONCURRENT_SEARCHES_PER_USER = 2
+
+if not logging.getLogger().handlers:
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    )
 
 
 def create_app(
@@ -85,6 +96,7 @@ def create_app(
     app.state.orchestrator = orchestrator
     app.state.throttle = LoginThrottle()
     app.state.tasks = set()
+    app.state.max_concurrent_searches = MAX_CONCURRENT_SEARCHES_PER_USER
 
     public_api_paths = {
         "/healthz",
@@ -116,15 +128,17 @@ def create_app(
                 return JSONResponse(
                     {"detail": "Доступ только для администратора"}, status_code=403
                 )
-        return await call_next(request)
-
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=["*"],
-        allow_credentials=False,
-        allow_methods=["*"],
-        allow_headers=["*"],
-    )
+        started = time.perf_counter()
+        response = await call_next(request)
+        logger.info(
+            "%s %s -> %s (%.0f ms) user=%s",
+            request.method,
+            path,
+            response.status_code,
+            (time.perf_counter() - started) * 1000,
+            user["username"] if user else "-",
+        )
+        return response
 
     app.include_router(auth_router)
     app.include_router(router)
@@ -141,8 +155,9 @@ def create_app(
         async def serve_spa(full_path: str):
             if full_path.startswith(("api/", "docs", "redoc", "openapi.json", "healthz")):
                 raise HTTPException(status_code=404, detail="Not found")
-            candidate = dist_dir / full_path
-            if full_path and candidate.is_file():
+            dist_root = dist_dir.resolve()
+            candidate = (dist_dir / full_path).resolve()
+            if full_path and candidate.is_file() and candidate.is_relative_to(dist_root):
                 return FileResponse(candidate)
             if index_file.is_file():
                 return FileResponse(index_file)

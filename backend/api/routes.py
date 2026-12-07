@@ -105,6 +105,14 @@ async def create_search(payload: SearchCreateRequest, request: Request):
     orchestrator = request.app.state.orchestrator
     user_id = request.state.user["id"]
 
+    if payload.sync is False:
+        active = await db.count_active_searches(user_id)
+        if active >= request.app.state.max_concurrent_searches:
+            raise HTTPException(
+                status_code=429,
+                detail="Уже выполняется максимум поисков. Дождитесь завершения текущих.",
+            )
+
     sources = list(dict.fromkeys(payload.sources or ["web"]))
     search_id = await db.create_search(
         category=payload.category.strip(),
@@ -138,7 +146,8 @@ async def create_search(payload: SearchCreateRequest, request: Request):
         ),
     )
     detail = await db.get_search(search_id, user_id=user_id)
-    assert detail is not None
+    if not detail:
+        raise HTTPException(status_code=500, detail="Search disappeared after creation")
     return SearchSummaryResponse(
         id=detail.id,
         category=detail.category,
@@ -256,6 +265,13 @@ async def refresh_search(search_id: str, request: Request) -> SearchSummaryRespo
     if not existing:
         raise HTTPException(status_code=404, detail="Search not found")
 
+    active = await db.count_active_searches(user_id)
+    if active >= request.app.state.max_concurrent_searches:
+        raise HTTPException(
+            status_code=429,
+            detail="Уже выполняется максимум поисков. Дождитесь завершения текущих.",
+        )
+
     await db.reset_search_for_refresh(search_id, user_id=user_id)
     _track_task(
         request,
@@ -268,7 +284,8 @@ async def refresh_search(search_id: str, request: Request) -> SearchSummaryRespo
         ),
     )
     updated = await db.get_search(search_id, user_id=user_id)
-    assert updated is not None
+    if not updated:
+        raise HTTPException(status_code=500, detail="Search disappeared after refresh")
     return SearchSummaryResponse(
         id=updated.id,
         category=updated.category,
@@ -284,6 +301,17 @@ async def refresh_search(search_id: str, request: Request) -> SearchSummaryRespo
         created_at=updated.created_at,
         completed_at=updated.completed_at,
     )
+
+
+CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _csv_safe(value: str) -> str:
+    """Neutralize Excel/Sheets formula injection in web-sourced free-text cells."""
+    text = str(value)
+    if text.startswith(CSV_FORMULA_PREFIXES):
+        return f"'{text}"
+    return text
 
 
 @router.get("/api/searches/{search_id}/export.csv", tags=["Searches"])
@@ -323,7 +351,7 @@ async def export_search_csv(search_id: str, request: Request) -> Response:
     for s in detail.suppliers:
         writer.writerow(
             [
-                s.company_name,
+                _csv_safe(s.company_name),
                 s.score,
                 s.status,
                 s.source_label,
@@ -332,16 +360,16 @@ async def export_search_csv(search_id: str, request: Request) -> Response:
                 ", ".join(s.phones),
                 ", ".join(s.emails),
                 ", ".join(s.messengers),
-                s.min_order or "",
-                s.price_info or "",
-                s.delivery_terms or "",
-                ", ".join(s.certificates_and_compliance),
+                _csv_safe(s.min_order or ""),
+                _csv_safe(s.price_info or ""),
+                _csv_safe(s.delivery_terms or ""),
+                _csv_safe(", ".join(s.certificates_and_compliance)),
                 s.inn or "",
                 s.dadata.status if s.dadata else "",
                 s.dadata.age_years if s.dadata and s.dadata.age_years is not None else "",
                 f"{s.rating:.1f}" if s.rating is not None else "",
                 s.address or "",
-                s.notes,
+                _csv_safe(s.notes),
             ]
         )
 

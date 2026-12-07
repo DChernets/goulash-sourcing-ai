@@ -125,6 +125,8 @@ def same_origin_ok(request: Request) -> bool:
 class LoginThrottle:
     """Rate-limit failed login attempts per IP/username window."""
 
+    MAX_TRACKED_KEYS = 10_000
+
     def __init__(self, max_failures: int = 5, window_sec: int = 15 * 60) -> None:
         self._max = max_failures
         self._window = window_sec
@@ -139,6 +141,18 @@ class LoginThrottle:
             self._failures.pop(key, None)
         return items
 
+    def _prune_stale(self, now: float) -> None:
+        """Drop keys whose newest failure is outside the window (bounds memory)."""
+        if len(self._failures) <= self.MAX_TRACKED_KEYS:
+            return
+        stale = [
+            k
+            for k, ts in self._failures.items()
+            if not ts or now - ts[-1] >= self._window
+        ]
+        for k in stale:
+            self._failures.pop(k, None)
+
     def is_blocked(self, *keys: str) -> bool:
         """Return True if any key exceeded max_failures within window_sec."""
         now = time.monotonic()
@@ -149,6 +163,7 @@ class LoginThrottle:
         """Record a failed login attempt for given keys."""
         now = time.monotonic()
         with self._lock:
+            self._prune_stale(now)
             for k in keys:
                 self._failures.setdefault(k, []).append(now)
 

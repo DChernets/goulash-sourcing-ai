@@ -480,6 +480,17 @@ class Database:
             await conn.commit()
         return True
 
+    async def count_active_searches(self, user_id: str) -> int:
+        """Count pending/running searches for a user (concurrency quota input)."""
+        async with self._connect() as conn:
+            cursor = await conn.execute(
+                "SELECT COUNT(*) FROM searches "
+                "WHERE user_id = ? AND status IN ('pending', 'running')",
+                (user_id,),
+            )
+            row = await cursor.fetchone()
+        return row[0] if row else 0
+
     async def list_searches(
         self, user_id: str | None = None, limit: int = 30
     ) -> list[SearchSummaryResponse]:
@@ -622,6 +633,8 @@ class Database:
                     company_name = excluded.company_name,
                     inn = excluded.inn,
                     score = excluded.score,
+                    status = excluded.status,
+                    notes = excluded.notes,
                     card_json = excluded.card_json,
                     scraped_at = excluded.scraped_at,
                     updated_at = excluded.updated_at
