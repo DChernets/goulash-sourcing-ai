@@ -15,6 +15,7 @@ from backend.pipeline.orchestrator import SearchOrchestrator
 from backend.pipeline.region_filter import (
     clean_city_or_regions,
     has_nationwide_ru_delivery,
+    is_sensor_noise_text,
     is_ukrainian_domain,
     is_ukrainian_phone,
     is_ukrainian_supplier,
@@ -53,6 +54,11 @@ def test_ukraine_detection_and_false_positive_safety() -> None:
 
     assert is_ukrainian_supplier(city_or_regions=["Львов"]) is True
     assert is_ukrainian_supplier(city_or_regions=["Екатеринбург"]) is False
+
+    assert is_sensor_noise_text("Ищу человека на временную подработку грузчиком") is True
+    assert is_sensor_noise_text("Парфюмерия оптом, собственные ароматы") is True
+    assert is_sensor_noise_text("Скупаем рыбу оптом в Москве") is True
+    assert is_sensor_noise_text("Продаем сливочное масло 82.5% оптом, Москва") is False
 
 
 def test_city_region_matching_and_nationwide_delivery() -> None:

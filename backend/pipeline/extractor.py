@@ -22,7 +22,10 @@ SYSTEM_EXTRACTION_RULES = (
     "Честный ЗНАК, ХАССП/HACCP, ISO 22000, FSSC 22000, ТР ТС, ГОСТ, ТУ, ЭДО.\n"
     "5. В evidence_quotes добавляй короткие ДОСЛОВНЫЕ цитаты из текста сайта и точный source_url "
     "страницы (из заголовков === PAGE: ... ===), подтверждающие поля "
-    "(inn, legal_name, min_order, price_info, delivery_terms, certificates_and_compliance)."
+    "(inn, legal_name, min_order, price_info, delivery_terms, certificates_and_compliance).\n"
+    "6. Ставь is_relevant_supplier=false, если компания НЕ продаёт/не поставляет именно "
+    "запрошенный товар (или это розница для физлиц, новостной/справочный сайт, биржа вакансий, "
+    "либо поставщик находится в Украине / другой стране без работы по РФ)."
 )
 
 

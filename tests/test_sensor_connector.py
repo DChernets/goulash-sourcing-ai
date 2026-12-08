@@ -11,6 +11,9 @@ import pytest
 from backend.config import Settings, build_genai_client
 from backend.connectors.sensor_telegram import (
     SensorTelegramConnector,
+    _OfferRelevanceBatch,
+    _OfferRelevanceCheck,
+    _SearchStems,
     _TelegramOfferBatch,
     _TelegramOfferItem,
     derive_query_stems,
@@ -289,3 +292,134 @@ async def test_sensor_rejects_ukraine_and_enforces_region_binding() -> None:
     assert [c.company_name for c in cards] == ["УралФиш", "МурманОпт"]
     assert cards[0].score_breakdown.region_match == "local"
     assert cards[1].score_breakdown.region_match == "federal"
+
+
+@pytest.mark.asyncio
+async def test_sensor_discover_runs_second_llm_relevance_audit_and_drops_noise() -> None:
+    rows = [
+        {
+            "id": 301,
+            "chat_id": -1001,
+            "chat_username": "optlist_chat",
+            "group_title": "ОптЛист",
+            "message_id": 10,
+            "message_link": "https://t.me/optlist_chat/10",
+            "text": "Парфюмерия оптом, эфирные масла в ассортименте, склад Москва.",
+            "message_datetime": datetime(2026, 12, 8, 9, 0, 0),
+            "author_username": "perfume_seller",
+            "author_display_name": "АромаОпт",
+            "author_bio": None,
+            "is_verified_lead": True,
+        },
+        {
+            "id": 302,
+            "chat_id": -1001,
+            "chat_username": "optlist_chat",
+            "group_title": "ОптЛист",
+            "message_id": 11,
+            "message_link": "https://t.me/optlist_chat/11",
+            "text": (
+                "Моторное и техническое масло оптом со склада в Москве, "
+                "доставка по РФ, от 200 л."
+            ),
+            "message_datetime": datetime(2026, 12, 8, 9, 1, 0),
+            "author_username": "auto_oil",
+            "author_display_name": "АвтоОйл",
+            "author_bio": None,
+            "is_verified_lead": False,
+        },
+        {
+            "id": 303,
+            "chat_id": -1001,
+            "chat_username": "optlist_chat",
+            "group_title": "ОптЛист",
+            "message_id": 12,
+            "message_link": "https://t.me/optlist_chat/12",
+            "text": (
+                "Масло сливочное 82,5% ГОСТ монолит 20 кг для HoReCa, склад Москва, "
+                "Меркурий, 620 ₽/кг."
+            ),
+            "message_datetime": datetime(2026, 12, 8, 9, 2, 0),
+            "author_username": "butter_ru",
+            "author_display_name": "МолПром",
+            "author_bio": None,
+            "is_verified_lead": True,
+        },
+    ]
+
+    stems_resp = _SearchStems(stems=["сливочн", "масл"])
+    extract_resp = _TelegramOfferBatch(
+        offers=[
+            _TelegramOfferItem(
+                post_id=302,
+                company_name="АвтоОйл",
+                is_relevant_supplier=True,
+                supplier_type="wholesaler",
+                city_or_regions=["Москва", "РФ"],
+                product_assortment_summary="Моторное и техническое масло",
+                delivery_terms="доставка по РФ",
+            ),
+            _TelegramOfferItem(
+                post_id=303,
+                company_name="МолПром",
+                is_relevant_supplier=True,
+                supplier_type="manufacturer",
+                city_or_regions=["Москва"],
+                price_info="620 ₽/кг",
+                certificates_and_compliance=["Меркурий", "ГОСТ"],
+                product_assortment_summary="Масло сливочное 82,5%",
+                delivery_terms="склад Москва",
+            ),
+        ]
+    )
+
+    mock_genai = MagicMock()
+
+    async def _fake_generate(*, model: str, contents: str, config: object) -> SimpleNamespace:
+        schema = getattr(config, "response_schema", None)
+        if schema is _SearchStems:
+            return SimpleNamespace(text=stems_resp.model_dump_json())
+        if schema is _TelegramOfferBatch:
+            # Row 301 ("Парфюмерия") must already be dropped by pre-LLM noise filter
+            assert "[POST_ID: 301]" not in contents
+            return SimpleNamespace(text=extract_resp.model_dump_json())
+        if schema is _OfferRelevanceBatch:
+            assert model == "gemini-3.5-flash"
+            # Build dynamic verdicts matching exact generated card_ids
+            import re as _re
+
+            card_ids = _re.findall(r"\[CARD_ID:\s*([a-f0-9]+)\]", contents)
+            verdicts = []
+            for cid in card_ids:
+                is_butter = f"[CARD_ID: {cid}] Компания: МолПром" in contents
+                verdicts.append(
+                    _OfferRelevanceCheck(
+                        card_id=cid,
+                        matches_requested_product=is_butter,
+                        is_valid_ru_horeca_offer=is_butter,
+                        reason="ok" if is_butter else "моторное масло не является сливочным",
+                    )
+                )
+            return SimpleNamespace(text=_OfferRelevanceBatch(verdicts=verdicts).model_dump_json())
+        raise AssertionError(f"Unexpected schema {schema}")
+
+    mock_genai.aio.models.generate_content = AsyncMock(side_effect=_fake_generate)
+
+    connector = SensorTelegramConnector(
+        database_url="postgresql://user:pass@localhost:5432/sensor",
+        genai_client=mock_genai,
+        model="gemini-3.5-flash-lite",
+        verify_model="gemini-3.5-flash",
+    )
+    connector.fetch_candidate_rows = AsyncMock(return_value=rows)  # type: ignore[method-assign]
+
+    cards, scanned, errors = await connector.discover_suppliers(
+        search_id="s_butter",
+        category="сливочное масло оптом",
+        city="Москва",
+        requirements=["Меркурий"],
+    )
+    assert errors == []
+    assert scanned == 3
+    assert [c.company_name for c in cards] == ["МолПром"]
+    assert mock_genai.aio.models.generate_content.call_count == 3

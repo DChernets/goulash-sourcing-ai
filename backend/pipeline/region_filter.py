@@ -159,6 +159,42 @@ SQL_UKRAINE_EXCLUSION_PATTERNS: tuple[str, ...] = (
     "%olx.ua%",
 )
 
+SQL_NOISE_EXCLUSION_PATTERNS: tuple[str, ...] = (
+    "%ваканси%",
+    "%резюме%",
+    "%ищу работу%",
+    "%подработк%",
+    "%грузчик%",
+    "%требуется повар%",
+    "%требуется официант%",
+    "%помощник на склад%",
+    "%скупаем%",
+    "%ищу поставщика%",
+    "%ищем поставщика%",
+    "%парфюмери%",
+    "%триммер%",
+    "%для ногтей%",
+    "%автоароматиз%",
+    "%портативные электростанц%",
+    "%hi-fi акустик%",
+    "%эхолот%",
+    "%кредит для бизнеса%",
+    "%перепродажа ai%",
+)
+
+SENSOR_NOISE_RE = re.compile(
+    r"(?:"
+    r"\bваканси\w*|\bрезюме\b|\bищу\s+работу\b|\bподработк\w*|\bгрузчик\w*|"
+    r"\bпомощник\w*\s+на\s+склад\b|\bтребуется\s+(?:повар|официант|курьер|сотрудник)\b|"
+    r"\bстрого\s+анонимно\b|\bвыплата\s+каждый\s+день\b|"
+    r"\bкуплю\b|\bскупаем\b|\bищ(?:у|ем)\s+(?:поставщика|производство)\b|"
+    r"\bпарфюмери\w*|\bтриммер\w*|\bдля\s+ногтей\b|\bавтоароматиз\w*|"
+    r"\bэлектростанц\w*|\bhi-?fi\s+акустик\w*|\bэхолот\w*|"
+    r"\bперепродажа\s+ai|\bкредит(?:овани[ея]|\s+для\s+бизнеса)\b|"
+    r"\bвебинар\w*|\bмарафон\w*|\bказино\b"
+    r")"
+)
+
 SQL_NATIONWIDE_PATTERNS: tuple[str, ...] = (
     "%по рф%",
     "%по всей рф%",
@@ -403,3 +439,11 @@ def is_ukrainian_supplier(
         if is_ukrainian_text(text_val):
             return True
     return False
+
+
+def is_sensor_noise_text(text: str | None) -> bool:
+    """Return True if a Sensor message is clearly a vacancy, buyer ad, or non-HoReCa spam."""
+    norm = normalize_ru(text or "")
+    if not norm:
+        return False
+    return bool(SENSOR_NOISE_RE.search(norm))

@@ -9,7 +9,7 @@ flowchart LR
     Pipe --> C1["WebDiscoveryConnector<br/>Gemini Search Grounding"]
     Pipe --> C2["GoogleMapsConnector<br/>локальные базы, адрес, рейтинг"]
     Pipe --> C3["B2BDirectoryConnector<br/>B2B-порталы и заводы РФ"]
-    Pipe --> C4["SensorTelegramConnector<br/>v_goulash_food_offers (16 TG-чатов)"]
+    Pipe --> C4["SensorTelegramConnector<br/>v_goulash_food_offers (9 TG-чатов)"]
     Pipe -.->|"при TWOGIS_API_KEY"| C5["TwoGisConnector<br/>catalog.api.2gis.com"]
     C1 & C2 & C3 --> Merge["Дедупликация доменов + merge Maps meta"]
     Merge --> Crawl["Multi-page Crawler<br/>httpx + trafilatura + DOM"]
@@ -51,6 +51,6 @@ flowchart LR
 
 ## 4. Sensor-интеграция и SaaS-доступ
 
-- На хосте `sensor-vm` для проекта `#157` (`Goulash HoReCa - Поставщики продуктов и упаковки`) настроен мониторинг 16 профильных оптовых чатов и выполнен 14-дневный скан истории (`LeadScanJob`).
+- На хосте `sensor-vm` для проекта `#157` (`Goulash HoReCa - Поставщики продуктов и упаковки`) настроен мониторинг 9 профильных оптовых чатов и выполнен 14-дневный скан истории (`LeadScanJob`).
 - Goulash читает данные под least-privilege ролью `goulash_reader` (`SELECT` только на view `public.v_goulash_food_offers`).
 - Веб-доступ защищён сессионными cookie (`HttpOnly`, CSRF `Origin` проверка, throttling), разделён по пользовательским аккаунтам (регистрация, демо-вход и администрирование пользователей).

@@ -16,8 +16,10 @@ from backend.pipeline.crawler import PHONE_RE
 from backend.pipeline.extractor import ExtractedEvidenceQuoteRaw, ExtractedSupplierRaw
 from backend.pipeline.region_filter import (
     SQL_NATIONWIDE_PATTERNS,
+    SQL_NOISE_EXCLUSION_PATTERNS,
     SQL_UKRAINE_EXCLUSION_PATTERNS,
     has_nationwide_ru_delivery,
+    is_sensor_noise_text,
     is_ukrainian_supplier,
     is_ukrainian_text,
     sql_city_patterns,
@@ -61,6 +63,27 @@ class _TelegramOfferBatch(BaseModel):
     offers: list[_TelegramOfferItem] = Field(default_factory=list)
 
 
+class _OfferRelevanceCheck(BaseModel):
+    card_id: str = Field(description="Exact card_id from [CARD_ID: ...]")
+    matches_requested_product: bool = Field(
+        description=(
+            "True ONLY if the supplier clearly sells the requested product category, "
+            "not an unrelated item sharing a keyword root"
+        )
+    )
+    is_valid_ru_horeca_offer: bool = Field(
+        description=(
+            "True ONLY if this is a genuine B2B/HoReCa sell-side offer for Russia "
+            "(target city or explicit RF delivery), not a vacancy, buyer ad, spam, or Ukraine"
+        )
+    )
+    reason: str = Field(default="")
+
+
+class _OfferRelevanceBatch(BaseModel):
+    verdicts: list[_OfferRelevanceCheck] = Field(default_factory=list)
+
+
 def derive_query_stems(category: str) -> list[str]:
     """Derive deterministic Russian keyword stems from query category."""
     tokens = re.findall(r"[a-zа-яё0-9]{4,}", category.lower().replace("ё", "е"))
@@ -102,10 +125,12 @@ class SensorTelegramConnector:
         genai_client: genai.Client,
         model: str = "gemini-3.5-flash-lite",
         max_offers: int = 5,
+        verify_model: str | None = None,
     ) -> None:
         self.database_url = database_url.strip()
         self.genai_client = genai_client
         self.model = model
+        self.verify_model = verify_model or model
         self.max_offers = max_offers
 
     @property
@@ -170,9 +195,12 @@ class SensorTelegramConnector:
                       )
                   ) LIKE ANY($2::text[])
               )
+              AND NOT (
+                  lower(replace(coalesce(text, ''), 'ё', 'е')) LIKE ANY($3::text[])
+              )
             ORDER BY
               CASE
-                WHEN cardinality($3::text[]) > 0
+                WHEN cardinality($4::text[]) > 0
                   AND lower(
                       replace(
                           coalesce(text, '') || ' ' || coalesce(group_title, '') || ' '
@@ -180,15 +208,15 @@ class SensorTelegramConnector:
                           'ё',
                           'е'
                       )
-                  ) LIKE ANY($3::text[])
+                  ) LIKE ANY($4::text[])
                   THEN 0
-                WHEN lower(replace(coalesce(text, ''), 'ё', 'е')) LIKE ANY($4::text[])
+                WHEN lower(replace(coalesce(text, ''), 'ё', 'е')) LIKE ANY($5::text[])
                   THEN 1
                 ELSE 2
               END,
               is_verified_lead DESC,
               message_datetime DESC
-            LIMIT $5
+            LIMIT $6
         """
         conn = await asyncpg.connect(self.database_url, timeout=8.0)
         try:
@@ -196,6 +224,7 @@ class SensorTelegramConnector:
                 sql,
                 patterns,
                 list(SQL_UKRAINE_EXCLUSION_PATTERNS),
+                list(SQL_NOISE_EXCLUSION_PATTERNS),
                 city_patterns,
                 list(SQL_NATIONWIDE_PATTERNS),
                 limit,
@@ -228,7 +257,7 @@ class SensorTelegramConnector:
                 )
                 if part
             )
-            if is_ukrainian_text(combined):
+            if is_ukrainian_text(combined) or is_sensor_noise_text(combined):
                 continue
 
             region_haystack = " ".join(
@@ -249,6 +278,13 @@ class SensorTelegramConnector:
 
         return [*local_rows, *federal_rows, *other_rows][:max_rows]
 
+    @staticmethod
+    def _row_message_link(row: dict[str, Any]) -> str:
+        chat_username = (row.get("chat_username") or "").lstrip("@")
+        return row.get("message_link") or (
+            f"https://t.me/{chat_username}/{row['message_id']}" if chat_username else "https://t.me"
+        )
+
     async def extract_offers_from_rows(
         self,
         rows: list[dict[str, Any]],
@@ -256,6 +292,7 @@ class SensorTelegramConnector:
         category: str,
         city: str,
         requirements: list[str],
+        max_candidates: int | None = None,
     ) -> list[SupplierCard]:
         """Extract and validate genuine sell-side HoReCa supplier offers from TG rows."""
         filtered_rows = self._filter_and_prioritize_rows(rows, city=city, max_rows=45)
@@ -326,9 +363,7 @@ class SensorTelegramConnector:
 
             row = rows_by_id[item.post_id]
             chat_username = (row.get("chat_username") or "").lstrip("@")
-            msg_link = row.get("message_link") or (
-                f"https://t.me/{chat_username}/{row['message_id']}" if chat_username else "https://t.me"
-            )
+            msg_link = self._row_message_link(row)
             domain = (
                 f"t.me/{chat_username}"
                 if chat_username
@@ -491,7 +526,63 @@ class SensorTelegramConnector:
         cards.sort(
             key=lambda c: (0 if c.score_breakdown.region_match == "local" else 1, -c.score)
         )
-        return cards[: self.max_offers]
+        cap = max_candidates if max_candidates is not None else self.max_offers
+        return cards[:cap]
+
+    async def verify_offers_relevance(
+        self,
+        cards: list[SupplierCard],
+        source_texts_by_url: dict[str, str],
+        category: str,
+        city: str,
+    ) -> list[SupplierCard]:
+        """Second-pass LLM audit verifying exact product match, B2B HoReCa fit, and RU region."""
+        if not cards:
+            return []
+
+        blocks: list[str] = []
+        for card in cards:
+            post_text = (source_texts_by_url.get(card.source_url) or "")[:900]
+            blocks.append(
+                f"[CARD_ID: {card.id}] Компания: {card.company_name} ({card.supplier_type})\n"
+                f"Регионы: {', '.join(card.city_or_regions) or '-'} | "
+                f"Доставка: {card.delivery_terms or '-'}\n"
+                f"Ассортимент: {card.product_assortment_summary or '-'}\n"
+                f"Исходный пост: {post_text}"
+            )
+
+        prompt = (
+            "Ты строгий аудитор релевантности закупок HoReCa в России.\n"
+            f'Запрос пользователя: товар "{category}", город "{city}".\n'
+            "Проверь КАЖДУЮ карточку-кандидата ниже и поставь true ТОЛЬКО если выполнены "
+            "ВСЕ условия:\n"
+            f'1. matches_requested_product=true: поставщик реально продаёт именно "{category}" '
+            "(или прямую оптовую разновидность этого товара). Отклоняй случайные совпадения корней "
+            "(например автомасло/парфюмерия при запросе 'сливочное масло', упаковка для одежды "
+            "вместо пищевой упаковки, непрофильная электроника, услуги).\n"
+            "2. is_valid_ru_horeca_offer=true: это реальное B2B-предложение ПРОДАЖИ/ПОСТАВКИ "
+            f'для HoReCa/бизнеса в РФ с поставкой в г. "{city}" или по РФ. '
+            "Жёстко отклоняй запросы о покупке ('куплю'), вакансии/подработки, спам/кредиты, "
+            "Украину и зарубежный экспорт без понятной поставки внутри РФ.\n\n"
+            + "\n\n---\n\n".join(blocks)
+        )
+
+        resp = await self.genai_client.aio.models.generate_content(
+            model=self.verify_model,
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                temperature=0.0,
+                response_mime_type="application/json",
+                response_schema=_OfferRelevanceBatch,
+            ),
+        )
+        batch = _OfferRelevanceBatch.model_validate_json(resp.text)
+        approved_ids = {
+            v.card_id
+            for v in batch.verdicts
+            if v.matches_requested_product and v.is_valid_ru_horeca_offer
+        }
+        return [c for c in cards if c.id in approved_ids][: self.max_offers]
 
     async def discover_suppliers(
         self,
@@ -500,7 +591,7 @@ class SensorTelegramConnector:
         city: str,
         requirements: list[str],
     ) -> tuple[list[SupplierCard], int, list[str]]:
-        """Run stem expansion -> Sensor Postgres query -> structured extraction -> cards."""
+        """Run stem expansion -> Sensor SQL -> extraction -> LLM relevance audit."""
         if not self.enabled:
             return [], 0, []
         try:
@@ -512,7 +603,18 @@ class SensorTelegramConnector:
                 category=category,
                 city=city,
                 requirements=requirements,
+                max_candidates=min(8, self.max_offers + 3),
             )
-            return cards, len(rows), []
+            source_texts = {
+                self._row_message_link(r): (r.get("text") or "")
+                for r in rows
+            }
+            verified_cards = await self.verify_offers_relevance(
+                cards=cards,
+                source_texts_by_url=source_texts,
+                category=category,
+                city=city,
+            )
+            return verified_cards, len(rows), []
         except Exception as exc:
             return [], 0, [f"Sensor connector error: {type(exc).__name__}: {exc}"]

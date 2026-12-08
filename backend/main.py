@@ -55,6 +55,7 @@ def create_app(
         genai_client=client,
         model=cfg.gemini_extract_model,
         max_offers=cfg.max_sensor_offers,
+        verify_model=cfg.gemini_decision_model,
     )
     twogis_connector = TwoGisConnector(api_key=cfg.twogis_api_key)
     orchestrator = SearchOrchestrator(
