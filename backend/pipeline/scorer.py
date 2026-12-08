@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+from backend.pipeline.region_filter import (
+    clean_city_or_regions,
+    has_nationwide_ru_delivery,
+    text_matches_city,
+)
 from backend.schemas import (
     DaDataProfile,
     ScoreBreakdown,
@@ -24,29 +29,24 @@ TYPE_POINTS: dict[SupplierType, tuple[int, str]] = {
 RISK_STATUSES = {"LIQUIDATING", "LIQUIDATED", "BANKRUPT"}
 
 
-def _city_stem(city: str) -> str:
-    cleaned = city.strip().lower().replace("ё", "е")
-    if len(cleaned) >= 5 and cleaned[-1] in "аяьи":
-        return cleaned[:-1]
-    return cleaned
-
-
 def _score_region(
     target_city: str,
     city_or_regions: list[str],
     delivery_terms: str | None,
     dadata: DaDataProfile | None,
+    address: str | None = None,
 ) -> tuple[ScoreComponent, str]:
-    stem = _city_stem(target_city)
+    clean_regions = clean_city_or_regions(city_or_regions)
     haystack = " ".join(
         [
-            *city_or_regions,
+            *clean_regions,
             delivery_terms or "",
+            address or "",
             (dadata.address or "") if dadata else "",
         ]
     ).lower().replace("ё", "е")
 
-    if stem and stem in haystack:
+    if target_city.strip() and text_matches_city(haystack, target_city):
         return (
             ScoreComponent(
                 key="region_match",
@@ -57,7 +57,11 @@ def _score_region(
             ),
             "local",
         )
-    if any(marker in haystack for marker in ("россия", "рф", "вся рф", "снг")) or city_or_regions:
+    if (
+        has_nationwide_ru_delivery(haystack, clean_regions)
+        or any(marker in haystack for marker in ("россия", "рф", "вся рф", "снг"))
+        or clean_regions
+    ):
         return (
             ScoreComponent(
                 key="region_match",
@@ -96,7 +100,7 @@ def apply_region_tiering(card: SupplierCard, target_city: str) -> None:
     if not target_city.strip():
         return
     component, match = _score_region(
-        target_city, card.city_or_regions, card.delivery_terms, card.dadata
+        target_city, card.city_or_regions, card.delivery_terms, card.dadata, card.address
     )
     breakdown = card.score_breakdown
     breakdown.region_match = match  # type: ignore[assignment]
@@ -126,6 +130,7 @@ def score_supplier(
     reviews_count: int | None = None,
     telegram_contacts: list[VerifiedTelegramContact] | None = None,
     reputation: SupplierReputation | None = None,
+    address: str | None = None,
 ) -> ScoreBreakdown:
     """Compute transparent 0-100 deterministic score and risk flags for a supplier."""
     components: list[ScoreComponent] = []
@@ -143,7 +148,7 @@ def score_supplier(
     )
 
     region_component, region_match = _score_region(
-        target_city, city_or_regions, delivery_terms, dadata
+        target_city, city_or_regions, delivery_terms, dadata, address
     )
     components.append(region_component)
     flag = _region_risk_flag(region_match, target_city)

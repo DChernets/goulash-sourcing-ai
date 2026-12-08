@@ -16,6 +16,7 @@ from backend.connectors.base import (
     SupplierConnector,
 )
 from backend.connectors.web_discovery import classify_domain, normalize_domain
+from backend.pipeline.region_filter import is_ukrainian_supplier
 from backend.pipeline.validators import localize_ru_address
 
 RETAIL_CHAIN_KEYWORDS = (
@@ -157,8 +158,9 @@ class GoogleMapsConnector(SupplierConnector):
         req_clause = f" Требования: {', '.join(requirements)}." if requirements else ""
         prompt = (
             f"Найди до 10 реальных оптовых баз, складов, производителей и дистрибьюторов HoReCa "
-            f"по категории \"{category}\" в городе {city}.{req_clause} "
-            "Исключи обычные розничные продуктовые магазины и супермаркеты у дома."
+            f"по категории \"{category}\" в городе {city}, Россия.{req_clause} "
+            "Исключи обычные розничные продуктовые магазины, супермаркеты у дома "
+            "и компании из других стран (включая Украину)."
         )
 
         try:
@@ -197,6 +199,15 @@ class GoogleMapsConnector(SupplierConnector):
 
             website_url = place.website
             website_domain = normalize_domain(website_url) if website_url else ""
+            if is_ukrainian_supplier(
+                domain=website_domain,
+                source_url=website_url,
+                company_name=place.title,
+                address=place.address,
+                phones=[place.phone] if place.phone else (),
+                product_assortment_summary=place.description,
+            ):
+                continue
             dom_type = classify_domain(website_domain) if website_domain else "social_or_media"
             has_usable_site = bool(website_url and website_domain and dom_type != "social_or_media")
 

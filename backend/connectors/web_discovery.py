@@ -17,6 +17,7 @@ from backend.connectors.base import (
     RawCandidate,
     SupplierConnector,
 )
+from backend.pipeline.region_filter import is_ukrainian_domain, is_ukrainian_text
 
 B2B_CATALOG_DOMAINS = {
     "supl.biz",
@@ -191,10 +192,11 @@ class WebDiscoveryConnector(SupplierConnector):
             req_clause = f"\nУчитывай дополнительные требования: {', '.join(requirements)}."
 
         prompt = (
-            "Найди 10-12 реальных B2B/HoReCa поставщиков, производителей или оптовых "
+            "Найди 10-12 реальных российских B2B/HoReCa поставщиков, производителей или оптовых "
             f"дистрибьюторов по запросу: '{category}' в городе '{city}' "
-            "(или с регулярной оптовой доставкой туда).\n"
-            "Исключи розничные супермаркеты для физлиц, новостные статьи и блоги."
+            "(или с регулярной оптовой доставкой туда по РФ).\n"
+            "Исключи розничные супермаркеты для физлиц, новостные статьи, блоги, "
+            "а также компании и сайты из Украины (.ua) и других стран."
             f"{req_clause}\n"
             "Для каждого найденного поставщика укажи название компании, официальный сайт "
             "и известные условия работы."
@@ -254,7 +256,7 @@ class WebDiscoveryConnector(SupplierConnector):
                     errors.append(f"Redirect timeout/error: {item['error_code']}")
                 continue
             dom = item["domain"]
-            if not dom:
+            if not dom or is_ukrainian_domain(dom) or is_ukrainian_text(item["title"]):
                 continue
             if dom not in by_domain:
                 by_domain[dom] = item

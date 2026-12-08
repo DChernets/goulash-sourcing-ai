@@ -14,6 +14,15 @@ from pydantic import BaseModel, Field
 
 from backend.pipeline.crawler import PHONE_RE
 from backend.pipeline.extractor import ExtractedEvidenceQuoteRaw, ExtractedSupplierRaw
+from backend.pipeline.region_filter import (
+    SQL_NATIONWIDE_PATTERNS,
+    SQL_UKRAINE_EXCLUSION_PATTERNS,
+    has_nationwide_ru_delivery,
+    is_ukrainian_supplier,
+    is_ukrainian_text,
+    sql_city_patterns,
+    text_matches_city,
+)
 from backend.pipeline.scorer import score_supplier
 from backend.pipeline.validators import validate_and_clean_extraction
 from backend.schemas import SupplierCard, SupplierType
@@ -132,12 +141,18 @@ class SensorTelegramConnector:
         merged = list(dict.fromkeys([*base_stems, *llm_stems]))[:10]
         return merged or base_stems
 
-    async def fetch_candidate_rows(self, stems: list[str], limit: int = 45) -> list[dict[str, Any]]:
-        """Query Sensor's least-privilege view `public.v_goulash_food_offers`."""
+    async def fetch_candidate_rows(
+        self,
+        stems: list[str],
+        limit: int = 80,
+        city: str = "",
+    ) -> list[dict[str, Any]]:
+        """Query Sensor's `public.v_goulash_food_offers` with region priority."""
         if not self.enabled or not stems:
             return []
 
         patterns = [f"%{s.lower()}%" for s in stems]
+        city_patterns = sql_city_patterns(city)
         sql = """
             SELECT id, chat_id, chat_username, group_title, message_id, message_link,
                    text, message_datetime, author_username, author_display_name, author_bio,
@@ -145,15 +160,94 @@ class SensorTelegramConnector:
             FROM public.v_goulash_food_offers
             WHERE length(text) >= 50
               AND lower(replace(text, 'ё', 'е')) LIKE ANY($1::text[])
-            ORDER BY is_verified_lead DESC, message_datetime DESC
-            LIMIT $2
+              AND NOT (
+                  lower(
+                      replace(
+                          coalesce(text, '') || ' ' || coalesce(group_title, '') || ' '
+                          || coalesce(author_bio, ''),
+                          'ё',
+                          'е'
+                      )
+                  ) LIKE ANY($2::text[])
+              )
+            ORDER BY
+              CASE
+                WHEN cardinality($3::text[]) > 0
+                  AND lower(
+                      replace(
+                          coalesce(text, '') || ' ' || coalesce(group_title, '') || ' '
+                          || coalesce(author_bio, ''),
+                          'ё',
+                          'е'
+                      )
+                  ) LIKE ANY($3::text[])
+                  THEN 0
+                WHEN lower(replace(coalesce(text, ''), 'ё', 'е')) LIKE ANY($4::text[])
+                  THEN 1
+                ELSE 2
+              END,
+              is_verified_lead DESC,
+              message_datetime DESC
+            LIMIT $5
         """
         conn = await asyncpg.connect(self.database_url, timeout=8.0)
         try:
-            rows = await conn.fetch(sql, patterns, limit)
+            rows = await conn.fetch(
+                sql,
+                patterns,
+                list(SQL_UKRAINE_EXCLUSION_PATTERNS),
+                city_patterns,
+                list(SQL_NATIONWIDE_PATTERNS),
+                limit,
+            )
             return [dict(r) for r in rows]
         finally:
             await conn.close()
+
+    @staticmethod
+    def _filter_and_prioritize_rows(
+        rows: list[dict[str, Any]],
+        city: str,
+        max_rows: int = 45,
+    ) -> list[dict[str, Any]]:
+        """Drop Ukrainian rows deterministically and rank local/RF-delivery rows first."""
+        local_rows: list[dict[str, Any]] = []
+        federal_rows: list[dict[str, Any]] = []
+        other_rows: list[dict[str, Any]] = []
+
+        for r in rows:
+            combined = " ".join(
+                str(part)
+                for part in (
+                    r.get("text") or "",
+                    r.get("group_title") or "",
+                    r.get("chat_username") or "",
+                    r.get("author_display_name") or "",
+                    r.get("author_bio") or "",
+                    r.get("message_link") or "",
+                )
+                if part
+            )
+            if is_ukrainian_text(combined):
+                continue
+
+            region_haystack = " ".join(
+                str(part)
+                for part in (
+                    r.get("text") or "",
+                    r.get("group_title") or "",
+                    r.get("author_bio") or "",
+                )
+                if part
+            )
+            if city.strip() and text_matches_city(region_haystack, city):
+                local_rows.append(r)
+            elif has_nationwide_ru_delivery(region_haystack):
+                federal_rows.append(r)
+            else:
+                other_rows.append(r)
+
+        return [*local_rows, *federal_rows, *other_rows][:max_rows]
 
     async def extract_offers_from_rows(
         self,
@@ -164,12 +258,13 @@ class SensorTelegramConnector:
         requirements: list[str],
     ) -> list[SupplierCard]:
         """Extract and validate genuine sell-side HoReCa supplier offers from TG rows."""
-        if not rows:
+        filtered_rows = self._filter_and_prioritize_rows(rows, city=city, max_rows=45)
+        if not filtered_rows:
             return []
 
-        rows_by_id = {int(r["id"]): r for r in rows}
+        rows_by_id = {int(r["id"]): r for r in filtered_rows}
         posts_block: list[str] = []
-        for r in rows:
+        for r in filtered_rows:
             chat_u = r.get("chat_username") or ""
             author_u = f"@{r['author_username']}" if r.get("author_username") else "-"
             author_name = r.get("author_display_name") or "-"
@@ -182,18 +277,29 @@ class SensorTelegramConnector:
             )
 
         prompt = (
-            "Ты аналитик закупок для HoReCa. Из списка сообщений из оптовых Telegram-чатов "
-            f"выбери до {self.max_offers} реальных ПРЕДЛОЖЕНИЙ ПРОДАЖИ/ПОСТАВКИ от поставщиков "
-            f"или производителей по запросу: товар \"{category}\", город \"{city}\".\n"
+            "Ты аналитик закупок для HoReCa в России. Из списка сообщений из оптовых "
+            f"Telegram-чатов выбери до {self.max_offers} реальных ПРЕДЛОЖЕНИЙ ПРОДАЖИ/ПОСТАВКИ "
+            f'от российских поставщиков или производителей по запросу: товар "{category}", '
+            f'город "{city}".\n'
             "СТРОГИЕ ПРАВИЛА:\n"
             "1. БЕРИ ТОЛЬКО продающие посты от поставщиков "
-            "(\"предлагаем\", \"в наличии\", \"прайс\", "
-            "\"производство\", \"отгрузка\", \"поставки\").\n"
-            "2. ЖЁСТКО ОТСЕКАЙ посты о покупке (\"куплю\", \"скупаем\", \"ищу поставщика\"), "
+            '("предлагаем", "в наличии", "прайс", '
+            '"производство", "отгрузка", "поставки").\n'
+            '2. ЖЁСТКО ОТСЕКАЙ посты о покупке ("куплю", "скупаем", "ищу поставщика"), '
             "вакансии, рекламу курсов и непрофильные товары (одежда, авто, химия).\n"
-            "3. НИКОГДА не выдумывай поля (ИНН, цены, MOQ, сертификаты) - "
+            "3. ЖЁСТКО ОТСЕКАЙ Украину и любые зарубежные предложения без доставки по РФ "
+            "(города Киев, Харьков, Одесса, Днепр, Львов, Запорожье, Полтава и др., "
+            "цены в грн/₴/UAH, телефоны +380, домены .ua, ФОП/ТОВ/ЄДРПОУ/Нова Пошта).\n"
+            f'4. ЧЁТКАЯ ПРИВЯЗКА К РЕГИОНУ (город "{city}"): '
+            f'в первую очередь бери поставщиков в г. "{city}" или его регионе; '
+            "поставщиков из других городов РФ бери ТОЛЬКО если в посте явно указана "
+            "доставка по РФ / по всей России / в регионы / транспортной компанией. "
+            f"ОТСЕКАЙ посты только для другого города (например 'самовывоз Москва' при "
+            f"запросе в '{city}') и посты без указания города, региона или доставки по РФ.\n"
+            "5. Обязательно заполняй city_or_regions по тексту поста/чата (или [] если регион "
+            "не указан). НИКОГДА не выдумывай поля (ИНН, цены, MOQ, сертификаты) - "
             "ставь null/[], если их нет в посте.\n"
-            "4. В post_id укажи точный номер из [POST_ID: N], а в evidence_quotes - "
+            "6. В post_id укажи точный номер из [POST_ID: N], а в evidence_quotes - "
             "короткие дословные цитаты прямо из текста этого поста.\n\n"
             + "\n\n---\n\n".join(posts_block)
         )
@@ -286,11 +392,42 @@ class SensorTelegramConnector:
                 dom_messengers=rx_messengers,
             )
 
+            if is_ukrainian_supplier(
+                domain=domain,
+                source_url=msg_link,
+                company_name=cleaned.company_name,
+                legal_name=cleaned.legal_name,
+                city_or_regions=cleaned.city_or_regions,
+                delivery_terms=cleaned.delivery_terms,
+                price_info=cleaned.price_info,
+                phones=cleaned.phones,
+                emails=cleaned.emails,
+                messengers=cleaned.messengers,
+                product_assortment_summary=cleaned.product_assortment_summary,
+                extra_texts=[
+                    row.get("text") or "",
+                    row.get("group_title") or "",
+                    chat_username,
+                    row.get("author_display_name") or "",
+                    row.get("author_bio") or "",
+                ],
+            ):
+                continue
+
+            city_or_regions = list(cleaned.city_or_regions)
+            chat_context = f"{row.get('group_title') or ''} {row.get('author_bio') or ''}"
+            if (
+                city.strip()
+                and text_matches_city(chat_context, city)
+                and not any(text_matches_city(r, city) for r in city_or_regions)
+            ):
+                city_or_regions.append(city)
+
             s_type: SupplierType = cleaned.supplier_type  # type: ignore[assignment]
             breakdown = score_supplier(
                 supplier_type=s_type,
                 target_city=city,
-                city_or_regions=cleaned.city_or_regions,
+                city_or_regions=city_or_regions,
                 phones=cleaned.phones,
                 emails=cleaned.emails,
                 messengers=cleaned.messengers,
@@ -302,6 +439,18 @@ class SensorTelegramConnector:
                 requirements=requirements,
                 product_assortment_summary=cleaned.product_assortment_summary,
             )
+
+            # Enforce strict region binding for Sensor offers:
+            # keep local matches, or federal offers with explicit RF-wide delivery.
+            nationwide = has_nationwide_ru_delivery(
+                f"{cleaned.delivery_terms or ''} {row.get('text') or ''}",
+                city_or_regions,
+            )
+            if breakdown.region_match == "unknown":
+                continue
+            if breakdown.region_match == "federal" and not nationwide:
+                continue
+
             msg_dt = row.get("message_datetime")
             if isinstance(msg_dt, datetime):
                 scraped_at = msg_dt if msg_dt.tzinfo else msg_dt.replace(tzinfo=UTC)
@@ -320,7 +469,7 @@ class SensorTelegramConnector:
                     legal_name=cleaned.legal_name,
                     inn=cleaned.inn,
                     supplier_type=s_type,
-                    city_or_regions=cleaned.city_or_regions,
+                    city_or_regions=city_or_regions,
                     phones=cleaned.phones,
                     emails=cleaned.emails,
                     messengers=cleaned.messengers,
@@ -338,10 +487,11 @@ class SensorTelegramConnector:
                     subpages_crawled=0,
                 )
             )
-            if len(cards) >= self.max_offers:
-                break
 
-        return cards
+        cards.sort(
+            key=lambda c: (0 if c.score_breakdown.region_match == "local" else 1, -c.score)
+        )
+        return cards[: self.max_offers]
 
     async def discover_suppliers(
         self,
@@ -355,7 +505,7 @@ class SensorTelegramConnector:
             return [], 0, []
         try:
             stems = await self.expand_search_stems(category)
-            rows = await self.fetch_candidate_rows(stems, limit=45)
+            rows = await self.fetch_candidate_rows(stems, limit=80, city=city)
             cards = await self.extract_offers_from_rows(
                 rows=rows,
                 search_id=search_id,

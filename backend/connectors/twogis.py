@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 import httpx
 
 from backend.connectors.web_discovery import normalize_domain
+from backend.pipeline.region_filter import is_ukrainian_supplier, text_matches_city
 from backend.pipeline.scorer import score_supplier
 from backend.pipeline.validators import normalize_emails, normalize_messengers, normalize_phones
 from backend.schemas import EvidenceQuote, SupplierCard
@@ -75,6 +76,17 @@ class TwoGisConnector:
         primary_url = websites[0] if websites else twogis_url
         domain = normalize_domain(primary_url) if websites else "2gis.ru"
 
+        if is_ukrainian_supplier(
+            domain=domain,
+            source_url=primary_url,
+            company_name=name,
+            address=full_addr or address,
+            phones=phones,
+            emails=emails,
+            messengers=messengers,
+        ):
+            return None
+
         rubric_names = [
             r.get("name")
             for r in (item.get("rubrics") or [])
@@ -93,8 +105,14 @@ class TwoGisConnector:
                 )
             )
 
-        addr_lower = (full_addr or address or city).lower()
-        city_match = [city] if city.lower()[:4] in addr_lower else []
+        addr_text = full_addr or address or ""
+        if not addr_text or text_matches_city(addr_text, city):
+            city_match = [city]
+            delivery_text = f"Адрес в {city}: {address}" if address else None
+        else:
+            city_match = [addr_text]
+            delivery_text = f"Адрес: {address}" if address else None
+
         breakdown = score_supplier(
             supplier_type="wholesaler",
             target_city=city,
@@ -102,7 +120,7 @@ class TwoGisConnector:
             phones=phones,
             emails=emails,
             messengers=messengers,
-            delivery_terms=f"Адрес в {city}: {address}" if address else None,
+            delivery_terms=delivery_text,
             min_order=None,
             price_info=None,
             certificates_and_compliance=[],
@@ -111,6 +129,7 @@ class TwoGisConnector:
             product_assortment_summary=summary,
             rating=rating,
             reviews_count=reviews_count,
+            address=full_addr or address,
         )
 
         return SupplierCard(
@@ -122,7 +141,7 @@ class TwoGisConnector:
             domain=domain or "2gis.ru",
             company_name=name,
             supplier_type="wholesaler",
-            city_or_regions=[city],
+            city_or_regions=city_match,
             phones=phones,
             emails=emails,
             messengers=messengers,

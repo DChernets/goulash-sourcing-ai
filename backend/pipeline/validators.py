@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from urllib.parse import parse_qs, urlparse
 
 from backend.pipeline.extractor import ExtractedSupplierRaw
+from backend.pipeline.region_filter import clean_city_or_regions
 from backend.schemas import EvidenceQuote, SupplierCard
 
 PRICE_MARKER_KEYWORDS = (
@@ -322,7 +323,7 @@ def validate_and_clean_extraction(
     company_name = (raw.company_name or "").strip() or domain
 
     certs = list(dict.fromkeys(c.strip() for c in raw.certificates_and_compliance if c.strip()))
-    regions = list(dict.fromkeys(r.strip() for r in raw.city_or_regions if r.strip()))
+    regions = clean_city_or_regions(raw.city_or_regions)
 
     return CleanedExtraction(
         company_name=company_name,

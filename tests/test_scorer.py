@@ -212,3 +212,26 @@ def test_region_match_classification_and_flags() -> None:
     )
     assert unknown.region_match == "unknown"
     assert any("Регион работы не ясен" in f for f in unknown.risk_flags)
+
+    # Regional aliases match locally even without DaData
+    moscow_oblast = score_supplier(
+        target_city="Москва", city_or_regions=["Московская область"], delivery_terms=None, **base
+    )
+    assert moscow_oblast.region_match == "local"
+
+    spb_alias = score_supplier(
+        target_city="Санкт-Петербург",
+        city_or_regions=["СПб и Лен. область"],
+        delivery_terms=None,
+        **base,
+    )
+    assert spb_alias.region_match == "local"
+
+    # Short city stem "Чита" must not falsely match "читайте прайс"
+    chita_false_positive = score_supplier(
+        target_city="Чита",
+        city_or_regions=[],
+        delivery_terms="Читайте подробности доставки на сайте, отправка по РФ",
+        **base,
+    )
+    assert chita_false_positive.region_match == "federal"

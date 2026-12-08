@@ -15,6 +15,7 @@ from backend.connectors.base import (
     SupplierConnector,
 )
 from backend.connectors.web_discovery import DEFAULT_HEADERS, resolve_redirect_url
+from backend.pipeline.region_filter import is_ukrainian_domain, is_ukrainian_text
 
 
 class B2BDirectoryConnector(SupplierConnector):
@@ -44,8 +45,10 @@ class B2BDirectoryConnector(SupplierConnector):
             f"Найди 8 реальных оптовых поставщиков, баз и производителей на российских "
             f"B2B-порталах и справочниках (2gis.ru, yandex.ru/maps, pulscen.ru, optlist.ru, "
             f"supl.biz, agroserver.ru, foodmarkets.ru, meatinfo.ru, milknet.ru) "
-            f"или сайтами заводов-производителей по товару \"{category}\" с поставкой в г. {city}."
+            f'или сайтами заводов-производителей по товару "{category}" '
+            f"с поставкой в г. {city} (РФ)."
             f"{req_clause}\n"
+            "Исключи компании и сайты из Украины (.ua) и других стран. "
             "Приведи официальные страницы компаний, прайс-листы и прямые контакты."
         )
 
@@ -99,7 +102,12 @@ class B2BDirectoryConnector(SupplierConnector):
             if item["is_still_vertex"]:
                 continue
             dom = item["domain"]
-            if not dom or item["domain_type"] == "social_or_media":
+            if (
+                not dom
+                or item["domain_type"] == "social_or_media"
+                or is_ukrainian_domain(dom)
+                or is_ukrainian_text(item["title"])
+            ):
                 continue
             if dom not in by_domain:
                 by_domain[dom] = item

@@ -25,6 +25,11 @@ from backend.connectors.web_discovery import WebDiscoveryConnector
 from backend.enrichment.dadata import DaDataEnricher
 from backend.pipeline.crawler import build_http_client, crawl_supplier_site
 from backend.pipeline.extractor import extract_supplier_structured
+from backend.pipeline.region_filter import (
+    is_ukrainian_domain,
+    is_ukrainian_supplier,
+    text_matches_city,
+)
 from backend.pipeline.reviews import fetch_supplier_reputation
 from backend.pipeline.scorer import score_supplier
 from backend.pipeline.telegram_verify import extract_tme_handle, verify_telegram_handles
@@ -121,7 +126,7 @@ class SearchOrchestrator:
         city: str,
         requirements: list[str],
         site_note: str | None = None,
-    ) -> SupplierCard:
+    ) -> SupplierCard | None:
         extra = candidate.extra or {}
         phone = extra.get("phone")
         phones = normalize_phones([phone]) if phone else []
@@ -130,6 +135,26 @@ class SearchOrchestrator:
         reviews_count = extra.get("reviews_count")
         maps_url = extra.get("maps_url") or candidate.url
         desc = extra.get("description") or ""
+        company_name = extra.get("maps_title") or candidate.title or candidate.domain
+
+        if is_ukrainian_supplier(
+            domain=candidate.domain,
+            source_url=maps_url,
+            company_name=company_name,
+            address=address,
+            phones=phones,
+            product_assortment_summary=desc,
+        ):
+            return None
+
+        if not address or text_matches_city(address, city):
+            city_regions = [city]
+            delivery_text = f"Адрес в {city}: {address}" if address else None
+            stored_delivery = f"Склад / точка: {address}" if address else None
+        else:
+            city_regions = [address]
+            delivery_text = f"Адрес: {address}"
+            stored_delivery = f"Склад / точка: {address}"
 
         summary_parts = [p for p in (desc, site_note) if p]
         summary = (
@@ -152,11 +177,11 @@ class SearchOrchestrator:
         breakdown = score_supplier(
             supplier_type="wholesaler",
             target_city=city,
-            city_or_regions=[city],
+            city_or_regions=city_regions,
             phones=phones,
             emails=[],
             messengers=[],
-            delivery_terms=f"Адрес в {city}: {address}" if address else None,
+            delivery_terms=delivery_text,
             min_order=None,
             price_info=None,
             certificates_and_compliance=[],
@@ -165,6 +190,7 @@ class SearchOrchestrator:
             product_assortment_summary=summary,
             rating=rating,
             reviews_count=reviews_count,
+            address=address,
         )
         return SupplierCard(
             id=uuid.uuid4().hex[:12],
@@ -173,11 +199,11 @@ class SearchOrchestrator:
             source_label=candidate.source_label,
             source_url=maps_url,
             domain="maps.google.com",
-            company_name=extra.get("maps_title") or candidate.title or candidate.domain,
+            company_name=company_name,
             supplier_type="wholesaler",
-            city_or_regions=[city],
+            city_or_regions=city_regions,
             phones=phones,
-            delivery_terms=f"Склад / точка: {address}" if address else None,
+            delivery_terms=stored_delivery,
             product_assortment_summary=summary,
             evidence_quotes=evidence,
             dadata=None,
@@ -259,6 +285,7 @@ class SearchOrchestrator:
             reviews_count=card.reviews_count,
             telegram_contacts=card.telegram_contacts,
             reputation=card.reputation,
+            address=card.address,
         )
         card.score = breakdown.total
         card.score_breakdown = breakdown
@@ -335,6 +362,8 @@ class SearchOrchestrator:
         city: str,
         requirements: list[str],
     ) -> SupplierCard | None:
+        if is_ukrainian_domain(candidate.domain) or is_ukrainian_domain(candidate.url):
+            return None
         extra = candidate.extra or {}
         if candidate.source_type == "maps" and not extra.get("has_usable_site", True):
             card = self._build_card_from_maps_extra(
@@ -343,6 +372,8 @@ class SearchOrchestrator:
                 city=city,
                 requirements=requirements,
             )
+            if card is None:
+                return None
             await self._emit(
                 search_id,
                 "supplier_ready",
@@ -365,6 +396,8 @@ class SearchOrchestrator:
                 max_subpages=self.settings.max_subpages_per_site,
                 crawl_subpages=(candidate.domain_type == "direct_site"),
             )
+            if is_ukrainian_domain(crawl.final_url):
+                return None
 
             if crawl.fetch_status != "ok":
                 if extra.get("maps_url"):
@@ -425,6 +458,15 @@ class SearchOrchestrator:
                         city=city,
                         requirements=requirements,
                     )
+                if is_ukrainian_supplier(
+                    domain=candidate.domain,
+                    source_url=crawl.final_url,
+                    company_name=candidate.title,
+                    phones=crawl.dom_phones,
+                    emails=crawl.dom_emails,
+                    messengers=crawl.dom_messengers,
+                ):
+                    return None
                 breakdown = score_supplier(
                     supplier_type="other",
                     target_city=city,
@@ -477,6 +519,23 @@ class SearchOrchestrator:
             address = extra.get("address")
             maps_url = extra.get("maps_url")
 
+            if is_ukrainian_supplier(
+                domain=candidate.domain,
+                source_url=crawl.final_url,
+                company_name=cleaned.company_name,
+                legal_name=cleaned.legal_name,
+                city_or_regions=cleaned.city_or_regions,
+                address=address,
+                delivery_terms=cleaned.delivery_terms,
+                price_info=cleaned.price_info,
+                phones=cleaned.phones,
+                emails=cleaned.emails,
+                messengers=cleaned.messengers,
+                product_assortment_summary=cleaned.product_assortment_summary,
+                extra_texts=[eq.quote for eq in cleaned.evidence_quotes],
+            ):
+                return None
+
             s_type: SupplierType = cleaned.supplier_type  # type: ignore[assignment]
             breakdown = score_supplier(
                 supplier_type=s_type,
@@ -494,6 +553,7 @@ class SearchOrchestrator:
                 product_assortment_summary=cleaned.product_assortment_summary,
                 rating=rating,
                 reviews_count=reviews_count,
+                address=address,
             )
             card = SupplierCard(
                 id=uuid.uuid4().hex[:12],
@@ -748,6 +808,7 @@ class SearchOrchestrator:
                                 product_assortment_summary=card.product_assortment_summary,
                                 rating=card.rating,
                                 reviews_count=card.reviews_count,
+                                address=card.address,
                             )
                             card.score = breakdown.total
                             card.score_breakdown = breakdown

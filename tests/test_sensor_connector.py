@@ -141,3 +141,151 @@ async def test_sensor_extract_validates_sell_offers_and_rejects_fabricated_inn()
     assert "https://t.me/atlant_sales" in card.messengers
     assert card.evidence_quotes[0].verified is True
     assert card.score > 50
+
+
+@pytest.mark.asyncio
+async def test_sensor_rejects_ukraine_and_enforces_region_binding() -> None:
+    rows = [
+        {
+            "id": 201,
+            "chat_id": -1001,
+            "chat_username": "ukr_opt",
+            "group_title": "Опт Продукты Киев",
+            "message_id": 1,
+            "message_link": "https://t.me/ukr_opt/1",
+            "text": (
+                "Продам лосось оптом со склада в Киеве, цена 450 грн/кг, "
+                "звоните +380 67 111 22 33."
+            ),
+            "message_datetime": datetime(2026, 12, 7, 10, 0, 0),
+            "author_username": "kiev_fish",
+            "author_display_name": "КиевРыба",
+            "author_bio": "zakaz.ua",
+            "is_verified_lead": True,
+        },
+        {
+            "id": 202,
+            "chat_id": -1002,
+            "chat_username": "ru_opt",
+            "group_title": "ОптЛист РФ",
+            "message_id": 2,
+            "message_link": "https://t.me/ru_opt/2",
+            "text": "Свежий лосось оптом! Самовывоз Краснодар, без доставки в другие города.",
+            "message_datetime": datetime(2026, 12, 7, 10, 1, 0),
+            "author_username": "krd_only",
+            "author_display_name": "ЮгРыба",
+            "author_bio": None,
+            "is_verified_lead": False,
+        },
+        {
+            "id": 203,
+            "chat_id": -1002,
+            "chat_username": "ru_opt",
+            "group_title": "ОптЛист РФ",
+            "message_id": 3,
+            "message_link": "https://t.me/ru_opt/3",
+            "text": "Лосось охлажденный оптом в наличии, прайс по запросу.",
+            "message_datetime": datetime(2026, 12, 7, 10, 2, 0),
+            "author_username": "no_region",
+            "author_display_name": "БезРегиона",
+            "author_bio": None,
+            "is_verified_lead": False,
+        },
+        {
+            "id": 204,
+            "chat_id": -1003,
+            "chat_username": "ekb_horeca",
+            "group_title": "HoReCa Екатеринбург Поставщики",
+            "message_id": 4,
+            "message_link": "https://t.me/ekb_horeca/4",
+            "text": (
+                "Поставляем охлажденный лосось по Екатеринбургу и Свердловской области, "
+                "от 980 ₽/кг."
+            ),
+            "message_datetime": datetime(2026, 12, 7, 10, 3, 0),
+            "author_username": "ural_fish",
+            "author_display_name": "УралФиш",
+            "author_bio": None,
+            "is_verified_lead": True,
+        },
+        {
+            "id": 205,
+            "chat_id": -1002,
+            "chat_username": "ru_opt",
+            "group_title": "ОптЛист РФ",
+            "message_id": 5,
+            "message_link": "https://t.me/ru_opt/5",
+            "text": "Лосось оптом из Мурманска, отправка ТК по всей России от 100 кг, 920 ₽/кг.",
+            "message_datetime": datetime(2026, 12, 7, 10, 4, 0),
+            "author_username": "murman_opt",
+            "author_display_name": "МурманОпт",
+            "author_bio": None,
+            "is_verified_lead": False,
+        },
+    ]
+
+    # Even if a Ukrainian post slipped through or LLM returned all items, deterministic guards drop
+    # UA, other-city-only (202), and unknown-region (203), keeping local (204) before RF (205).
+    mock_batch = _TelegramOfferBatch(
+        offers=[
+            _TelegramOfferItem(
+                post_id=202,
+                company_name="ЮгРыба",
+                is_relevant_supplier=True,
+                supplier_type="wholesaler",
+                city_or_regions=["Краснодар"],
+                delivery_terms="Только самовывоз Краснодар",
+            ),
+            _TelegramOfferItem(
+                post_id=203,
+                company_name="БезРегиона",
+                is_relevant_supplier=True,
+                supplier_type="wholesaler",
+                city_or_regions=["не указано"],
+            ),
+            _TelegramOfferItem(
+                post_id=205,
+                company_name="МурманОпт",
+                is_relevant_supplier=True,
+                supplier_type="wholesaler",
+                city_or_regions=["Мурманск", "РФ"],
+                price_info="920 ₽/кг",
+                delivery_terms="отправка ТК по всей России",
+            ),
+            _TelegramOfferItem(
+                post_id=204,
+                company_name="УралФиш",
+                is_relevant_supplier=True,
+                supplier_type="distributor",
+                city_or_regions=["Екатеринбург", "Свердловская область"],
+                price_info="от 980 ₽/кг",
+                delivery_terms="доставка по Екатеринбургу и Свердловской области",
+            ),
+        ]
+    )
+
+    mock_genai = MagicMock()
+    mock_genai.aio.models.generate_content = AsyncMock(
+        return_value=SimpleNamespace(text=mock_batch.model_dump_json())
+    )
+    connector = SensorTelegramConnector(
+        database_url="postgresql://user:pass@localhost:5432/sensor",
+        genai_client=mock_genai,
+    )
+
+    # Row 201 (Ukraine) must not even be sent to Gemini
+    cards = await connector.extract_offers_from_rows(
+        rows=rows,
+        search_id="s_ekb",
+        category="лосось оптом",
+        city="Екатеринбург",
+        requirements=[],
+    )
+    sent_prompt = mock_genai.aio.models.generate_content.call_args.kwargs["contents"]
+    assert "[POST_ID: 201]" not in sent_prompt
+    assert "КиевРыба" not in sent_prompt
+    assert "+380 67 111 22 33" not in sent_prompt
+
+    assert [c.company_name for c in cards] == ["УралФиш", "МурманОпт"]
+    assert cards[0].score_breakdown.region_match == "local"
+    assert cards[1].score_breakdown.region_match == "federal"
